@@ -21,6 +21,7 @@ What `app/index.html` and `app/css/app.css` give JavaScript to work with. The lo
 | `<html>` | `data-theme` | `light`, `dark`, absent | the host | Forces a theme; absent follows the system |
 | `<body>` | `data-phase` | `connecting`, `loading`, `ready` | store | The loading rows show until `ready` |
 | `<body>` | `data-mode` | `account`, `browser`, `memory`, absent while connecting | store | No style reads it; tests do |
+| `<html>` | `--toast-h` (inline custom property) | the height of `[data-slot="toasts"]` in px, absent while no toast shows | `app.js` | Below 900px the open lists panel ends above the toast |
 
 Static regions, in document order:
 
@@ -58,7 +59,7 @@ Static regions, in document order:
 | `data-editing` | a `.nav__row` (a list row, or the `new-list` row) | name field | Hides the row's link and options button while the field appended to the row stands in |
 | `inert` | `#lists-panel`, while it is closed below 900px | `nav.js` | Out of reach while it fades out |
 
-While the panel is open below 900px, `app.js` sets `inert` on the skip link, `#main` and the toasts, and not on `[data-slot="layer"]`: a list's options menu floats there and has to stay in reach.
+While the panel is open below 900px, `app.js` sets `inert` on the skip link and `#main`, and not on `[data-slot="layer"]` (a list's options menu floats there) or on the toasts (their `Undo` has to stay in reach: the toast lies over the scrim, and the panel ends above it).
 
 ### `tpl-nav-list`: a list row (`<li>`)
 
@@ -78,7 +79,7 @@ Used three ways: appended to a list row (rename), appended to the `new-list` row
 |---|---|
 | `title` | The `<h1>`: view name, list name or `Search` |
 | `date` | A `<time>`: today's date as text; set `datetime` too. Empty in Completed and Search. |
-| `completed-count` | `hidden` except in Completed (`23 completed`) |
+| `completed-count` | The count that stands in the date's place: `23 completed` in Completed, `3 results` in Search (empty while nothing matches). `hidden` in the other views. |
 | `#sort` (`sort`), slot `sort` | The slot takes the current order's name (`My order`); the `Sort: ` prefix is already there for screen readers. `popover.js` keeps `aria-expanded` in step. `hidden` except in All tasks and a list. |
 | `#delete-completed` (`delete-completed`) | `hidden` except in Completed. `disabled` there while nothing is completed or the store accepts no changes. |
 
@@ -96,6 +97,7 @@ Append `tpl-banner` clones; remove them when they no longer apply. An empty cont
 |---|---|---|
 | `--p` (inline custom property) | view | done / total for tasks due today, `0` to `1`. Drives the inked length, the index and which side the reading stands on. |
 | `data-measured` | view | Present when total > 0. Without it only the plain rule shows. |
+| `data-plain` | view | Present in Completed and Search, where nothing is measured: the rule is a hairline without its end ticks. |
 | `[data-slot="divisions"]` | view | When 1 ≤ total ≤ 24: one `tpl-division` per task, the first `done` of them with `data-done`. Otherwise empty. |
 | `[data-slot="progress"]` | view | The reading as text (`3 of 6 done today`, `Nothing due today`). `hidden` in Completed and Search. |
 
@@ -129,7 +131,7 @@ One `<ul>` holds rows and, in Today and Upcoming, section headings, as siblings 
 | State | On | Set by | Effect |
 |---|---|---|---|
 | `aria-busy="true"` | `#tasks` | store | Present at start; remove it when `data-phase` is `ready` |
-| `data-sortable` | `#tasks` | view | Shows the drag handles. Set only where reordering is allowed. |
+| `data-sortable` | `#tasks` | view | Shows the drag handles. Set only where reordering is allowed: My order in All tasks and in a list, while the store accepts changes. |
 | `data-sorting` | `#tasks` | drag | During a drag: rows move through `--shift`, text selection is off |
 | `disabled` | every row's checkbox | store | While `problem` is `lost`: the box reads as part of the sheet and cannot be changed |
 
@@ -190,7 +192,7 @@ Give it an `aria-label`, then append items:
 |---|---|
 | `tpl-menu-item` | A plain command (`Rename`, `Delete list`, `New list…`). Slot `label`. |
 | `tpl-menu-radio` | One of a set (sort orders, priorities, lists). Slot `label`; `aria-checked="true"` on the chosen one. `data-color` shows a list's tab (`none` for `No list`); `data-priority="0|1|2|3"` shows the tally. |
-| `tpl-menu-colors` | The eight colours as radio items, already labelled. Set `aria-checked="true"` on the list's colour; read the choice from `data-color`. |
+| `tpl-menu-colors` | The eight colours as radio items, already labelled. Set `aria-checked="true"` on the list's colour; read the choice from `data-color`. One row; below 520px two rows of four. |
 | `tpl-menu-separator` | A dividing line |
 | `tpl-list-name` | The name field after `New list…` is chosen |
 
@@ -230,7 +232,7 @@ For each day of the month: remove `hidden`, set `textContent` to the day number 
 
 ## Shortcuts dialog (`#shortcuts`)
 
-Open with `showModal()`; `#shortcuts-close` (`close-shortcuts`) and Escape close it. Return focus to what had it.
+Open with `showModal()` (`openShortcutsHelp` in `shortcuts.js`, from the `?` key and `#shortcuts-button`); `#shortcuts-close` (`close-shortcuts`), Escape and a click on the backdrop close it. Focus returns to what had it.
 
 ## What the styles assume
 

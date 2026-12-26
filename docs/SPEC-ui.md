@@ -87,7 +87,7 @@ Rendering is a function of (store state, interface state). The task list reconci
 
 ## Routing
 
-`#all` (also the default and the fallback for an unknown hash), `#today`, `#upcoming`, `#completed`, `#list-<id>`. Navigation items are real links (`<a href="#today">`), so the back button works. On load and on `hashchange` show the view the hash names; a list that no longer exists falls back to `#all`. With no hash, start in the last view used (from `todolist:ui`) or All tasks. Search is not in the hash.
+`#all` (also the default and the fallback for an unknown hash), `#today`, `#upcoming`, `#completed`, `#list-<id>`. Navigation items are real links (`<a href="#today">`), so the back button works. On load and on `hashchange` show the view the hash names (a `hashchange` that names the view already shown changes nothing: it is the echo of a navigation the app made itself, and must not end a search typed since); a list that no longer exists falls back to `#all`. With no hash, start in the last view used (from `todolist:ui`) or All tasks. Search is not in the hash.
 
 ## Navigation
 
@@ -229,15 +229,16 @@ One implementation. Opens next to its anchor and stays inside the window (flips 
 
 In My order in All tasks and list views:
 
-- Drag the handle with mouse, pen or touch (pointer events; the handle has `touch-action: none`). The row lifts, the others make room, the list scrolls when the pointer nears its top or bottom edge. Dropping calls `store.reorder(moveInOrder(orderedTasks, id, toIndex))`. Escape during a drag cancels it.
-- Keyboard: with focus anywhere in a row, `Alt+ArrowUp` and `Alt+ArrowDown` move it one place; focus stays on the same control and the new position is announced.
+- Drag the handle with mouse, pen or touch (pointer events; the handle has `touch-action: none`). The row lifts, the others make room, the list scrolls when the pointer nears its top or bottom edge. Dropping calls `store.reorder(moveInOrder(orderedTasks, id, toIndex))`, where `orderedTasks` are all the tasks of the view, those beyond `Show more` included, and announces the new position (`Moved to position 3 of 8`). A list view reorders among its own tasks; the tasks of other lists keep their places. Escape during a drag cancels it.
+- The row whose editor is open has no handle. A drop is not a click: it opens nothing, and an editor open in another row stays open with its text. A drag ends without a move when the rows, their order, the open row or the right to reorder change under it; any other redraw leaves it alone.
+- Keyboard: with focus on a row's checkbox, title button or handle, or on a button of its open editor, `Alt+ArrowUp` and `Alt+ArrowDown` move it one place; focus stays on the same control and the new position is announced. At the top and at the bottom nothing happens and nothing is said. In the editor's text fields and radio groups the keys keep their own meaning (the caret, the choice).
 - In other sorts and views there is no handle, and Alt+arrows announce `Switch to My order to reorder`.
 
 ## Keyboard shortcuts
 
-Letter shortcuts also work on keyboard layouts without Latin letters (Persian, Arabic, Cyrillic and others): when the key typed is not a Latin letter, the physical key decides (`event.code`). Single-key shortcuts are ignored while focus is in a text field or select, or anywhere inside the editor, a popover, a menu or a dialog, and whenever Ctrl, Cmd or Alt is held (except the combinations listed). Never use Alt plus a letter (the host uses those). Escape always works.
+Letter shortcuts also work on keyboard layouts without Latin letters (Persian, Arabic, Cyrillic and others): when the key typed is not a Latin letter, the physical key decides (`event.code`). The digits `1` to `4` follow the same rule, and `؟` opens the help like `?`. A layout that types other Latin letters or signs on those keys (Dvorak, AZERTY) goes by what it types. Single-key shortcuts are ignored while focus is in a text field or select, or anywhere inside the editor, a popover, a menu or a dialog, and whenever Ctrl, Cmd or Alt is held (except the combinations listed). Never use Alt plus a letter (the host uses those). Escape always works.
 
-The "focused task" is the row that contains keyboard focus. Rows are not focusable themselves: Tab moves through each row's own controls as in any page, and the arrow keys are a faster way down the list. `ArrowDown`/`J` and `ArrowUp`/`K` move to the same kind of control in the next or previous row (checkbox to checkbox, otherwise the title button); when focus is not in the list at all, `ArrowDown`/`J` goes to the first row's title button. Enter on a row's checkbox opens the task too (Space toggles it, as on any checkbox).
+The "focused task" is the row that contains keyboard focus. Rows are not focusable themselves: Tab moves through each row's own controls as in any page, and the arrow keys are a faster way down the list. `ArrowDown`/`J` and `ArrowUp`/`K` move to the same kind of control in the next or previous row (checkbox to checkbox, otherwise the title button); when focus is not in the list at all, `ArrowDown`/`J` goes to the first row's title button. On the last row `ArrowDown`/`J`, and on the first row `ArrowUp`/`K`, do nothing of their own. Enter on a row's checkbox opens the task too (Space toggles it, as on any checkbox).
 
 | Keys | Action |
 |------|--------|
@@ -249,7 +250,7 @@ The "focused task" is the row that contains keyboard focus. Rows are not focusab
 | `X` (or Space on the checkbox) | Complete or un-complete the focused task |
 | `Delete` or `Backspace` | Delete the focused task |
 | `Alt+ArrowUp`, `Alt+ArrowDown` | Move the focused task up / down |
-| `Ctrl+Z` / `Cmd+Z` | Undo |
+| `Ctrl+Z` / `Cmd+Z` | Undo (either key on every platform; in a text field it is the field's own undo) |
 | `?` | Show keyboard shortcuts |
 | `Escape` | Close what is open, innermost first: a menu or popover, then the editor, then the lists panel, then a search (clearing it); in the add-task field it leaves the field |
 

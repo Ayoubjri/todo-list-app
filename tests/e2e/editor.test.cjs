@@ -513,6 +513,32 @@ test('a reload keeps the open editor with its unsaved title and notes', async ()
   await app.close();
 });
 
+test('if the task of a restored editor is not shown in the restored view, its unsaved title and notes are saved at once instead of being dropped', async () => {
+  // Before the reload: a search for "milk", the task open in the results, its title saved as
+  // something that no longer matches, and notes typed but not saved yet.
+  const docs = hostDocs({ ...tasks(), milk: { title: 'Buy bread', order: 1 } }, LISTS);
+  const app = await openApp({ host: { hotData: { view: 'all', search: 'milk', editor: { id: 'milk', title: 'Buy rye bread', notes: 'From the corner bakery' } }, docs } });
+  const { page } = app;
+
+  await heading(page, 'Search').waitFor();
+  await page.getByText('No tasks match “milk”.').waitFor();
+  await eventually(async () => {
+    const { title, notes } = await saved(page, 'milk');
+    return [title, notes];
+  }, ['Buy rye bread', 'From the corner bakery']);
+  assert.equal(await editor(page).count(), 0);
+  assert.equal(await page.evaluate(() => window.__fake.hotSnapshot().editor), null, 'nothing is left unsaved');
+
+  // The text is in the task, not waiting for the next time it is opened.
+  await page.getByRole('button', { name: 'Clear search' }).click();
+  await edit(page, 'Buy rye bread').click();
+  assert.equal(await titleField(page).inputValue(), 'Buy rye bread');
+  assert.equal(await notesField(page).inputValue(), 'From the corner bakery');
+  assert.equal(await page.evaluate(() => window.__fake.hotSnapshot().editor.title), undefined);
+  await page.keyboard.press('Escape');
+  await app.close();
+});
+
 test('a title of 500 characters, notes of 5,000 characters and right-to-left text: nothing overflows or overlaps at 390px or at 320px', async () => {
   const long = {
     title: 'Renew the household insurance before the policy lapses '.repeat(10).slice(0, 500).trim(),

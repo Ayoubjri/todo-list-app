@@ -105,9 +105,8 @@ test('when a row leaves, focus moves to the same control in the next row, else t
   assert.equal(await focused(page), 'Complete “Plan trip”');
   assert.equal(await ring(), true, 'and focus stays visible');
 
-  // A row in the middle leaves: the next one takes focus.
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Shift+Tab');
+  // A row in the middle leaves: the next one takes focus. (Back over this row's handle and the title above it.)
+  for (let stop = 0; stop < 3; stop += 1) await page.keyboard.press('Shift+Tab');
   assert.equal(await focused(page), 'Complete “Call dentist”');
   await page.keyboard.press('Space');
   await page.clock.fastForward(LINGER);
@@ -117,8 +116,7 @@ test('when a row leaves, focus moves to the same control in the next row, else t
   // Several completed quickly, down to the last row: each leaves, the view empties, focus goes to the main region
   // (not to the add-task field: on a phone that brings up the keyboard, and Ctrl+Z there is the field's own undo).
   await page.keyboard.press('Space');
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Shift+Tab');
+  for (let stop = 0; stop < 3; stop += 1) await page.keyboard.press('Shift+Tab');
   assert.equal(await focused(page), 'Complete “Buy milk”');
   await page.keyboard.press('Space');
   await eventually(() => titles(page), ['✓ Buy milk', '✓ Plan trip']);

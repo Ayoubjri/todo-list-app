@@ -936,8 +936,6 @@
   }
   @media (max-width: 519px) {
     .pop { right: 16px; left: 16px; }
-    /* The eight colours share the width, so that they stay in one row down to 320px. */
-    .swatch { flex: 1 0 32px; max-width: var(--module); }
   }
 
   /* ---------- Menu: items on the module, the tick in the margin column ---------- */
@@ -987,6 +985,11 @@
     background: var(--field);
     -webkit-mask: var(--tick) center / 14px 14px no-repeat;
     mask: var(--tick) center / 14px 14px no-repeat;
+  }
+  @media (max-width: 519px) {
+    /* Two rows of four, so that each colour is wide enough for a thumb down to 320px */
+    .menu__colors { display: grid; grid-template-columns: repeat(4, minmax(44px, 1fr)); }
+    .swatch { width: auto; }
   }
 
   /* ---------- Date popover: quick choices as menu rows, then one month on the module ---------- */
@@ -1080,8 +1083,9 @@
   }
 
   @media (max-width: 899px) {
-    /* A band of the sheet behind the toast, so that no sliver of a row shows above the index bar */
-    .toasts { padding: 0; }
+    /* A band of the sheet behind the toast, so that no sliver of a row shows above the index bar.
+       It lies over the open lists panel and its scrim, so that Undo stays within reach there. */
+    .toasts { z-index: 36; padding: 0; }
     .toasts:not(:empty) {
       padding: 8px 16px 12px;
       background: var(--sheet);
@@ -1285,8 +1289,13 @@
   }
   @media (max-width: 899px) {
     .nav__views .nav__item[aria-current="page"]::after, .nav__more[data-current]::after { inset: 0 0 auto 0; width: auto; height: 2px; }
-    /* The open panel and its scrim lie over the toast, which is out of reach until the panel closes */
+    /* The open panel and its scrim lie over the sheet. The panel ends above a toast that is showing:
+       JavaScript measures the toast's band into --toast-h. */
     .nav[data-lists-open] { z-index: 35; }
+    .nav[data-lists-open] .nav__panel {
+      bottom: calc(var(--bar-h) + var(--toast-h, 0px));
+      max-height: calc(100% - var(--strip-h) - var(--bar-h) - var(--toast-h, 0px));
+    }
     .nav[data-lists-open] .nav__scrim { opacity: 1; visibility: visible; transition-delay: 0s; }
     .nav[data-lists-open] .nav__panel { opacity: 1; visibility: visible; translate: 0 0; transition-delay: 0s; }
   }
@@ -1309,6 +1318,8 @@
   .dayrule[data-measured] > .dayrule__measure > .dayrule__ink,
   .dayrule[data-measured] > .dayrule__measure > .dayrule__index { display: block; }
   .dayrule__division[data-done] { border-color: var(--mark); }
+  /* Completed and Search measure nothing: a hairline without ticks keeps the list at the same height */
+  .dayrule[data-plain] > .dayrule__measure > .dayrule__scale { border-width: 0 0 1px; border-color: var(--rule); }
   .banners:empty, .banner__actions:empty { display: none; }
 
   /* ---------- Add-task field ---------- */
@@ -1383,10 +1394,19 @@
     content: "";
     position: absolute;
     inset: auto 0 0 0;
-    z-index: -1;
+    z-index: -2;
     height: 1px;
     background: var(--rule);
     translate: 0 calc(var(--gap-y, 0px) - var(--drag-y, 0px));
+  }
+  /* That hairline belongs to the sheet: the lifted row's own surface lies over it, so that no line runs under its text */
+  .tasks[data-sorting] > .task[data-dragging]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--field);
+    box-shadow: inset 0 -1px 0 var(--rule-strong);
   }
 
   /* ---------- Editor controls, menus, calendar ---------- */

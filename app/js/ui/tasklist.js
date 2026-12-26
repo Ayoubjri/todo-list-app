@@ -1,11 +1,13 @@
 /**
- * The task list: section headings, rows, the empty state, `Show more`, and `aria-busy`
- * while loading (the placeholder rows themselves are the stylesheet's, by `data-phase`).
+ * The task list: section headings, rows, the empty state, `Show more`, `aria-busy` while
+ * loading (the placeholder rows themselves are the stylesheet's, by `data-phase`), and
+ * dragging a row by its handle to another place (ui/dragsort.js owns the gesture).
  *
  * Owns, inside `#main`: `#tasks`, `[data-slot="empty"]` and `[data-slot="more"]`.
  *
  * Exports:
- *   createTaskList(root, actions, editorElement)  →  { render(list), focusTask(id, control) }
+ *   createTaskList(root, actions, editorElement)  →  { render(list), focusTask(id, control), taskAt(element),
+ *                                                      focusBeside(step), reveal(id) }
  *
  * `list` is the `list` part of the view model built in app.js:
  *   {
@@ -15,6 +17,7 @@
  *     empty: { title, text } | null,
  *     more,         true when there are rows beyond the ones shown
  *     locked,       the store accepts no changes: the checkboxes are disabled
+ *     sortable,     the rows are in My order and can be put in another: the handles show
  *     openId,       the task whose editor is open, when it has a row here; else null
  *   }
  * and a row is
@@ -37,12 +40,38 @@
  * Focus is never dropped: a row that leaves hands focus to the same control of the next row,
  * else the previous one, else to the main region (`actions.focusMain()`).
  *
+ * Reordering. While `list.sortable`, `#tasks` has `data-sortable` and a handle can be dragged.
+ * The drop has already put the row elements in their new order when `actions.moveTask` is
+ * called, so the render that follows finds nothing to move. A render that arrives during a
+ * drag and changes which rows there are, their order or the open one ends the drag first: the
+ * rows it measured are about to move or go. Any other render (a title saved by the editor
+ * that lost focus to the handle) leaves the drag alone.
+ *
  * To show something new on a row: add the field to the row in app.js (`rowOf`), give `parts`
  * its element, and write it in `patchRow` with the comparing setters from dom.js.
  * To make a row do something new: add a branch to the delegated listeners below and call an
  * action. There are no listeners per row.
  */
 import { cloneTemplate, control, focusOn, setAttr, setText, slot } from './dom.js';
+import { enableDragSort } from './dragsort.js';
+
+/** A row's own controls, by their `data-action`. */
+const CONTROLS = ['toggle', 'open', 'drag'];
+/** A row that is in the list to stay: one that is closing up is on its way out. */
+const ROW = '[data-task-id]:not([data-leaving])';
+
+/**
+ * Whether two lists have the same rows in the same places, the same one open and the same
+ * answer to "can they be reordered": then a drag in progress still stands on what it measured.
+ */
+function sameRows(one, other) {
+  if (one === null || one.key !== other.key || one.sortable !== other.sortable || one.openId !== other.openId) return false;
+  if (one.sections.length !== other.sections.length) return false;
+  return one.sections.every((section, at) => {
+    const { rows } = other.sections[at];
+    return section.rows.length === rows.length && section.rows.every((row, index) => row.id === rows[index].id);
+  });
+}
 
 /**
  * @param {HTMLElement} root           `#main`
@@ -88,6 +117,17 @@ export function createTaskList(root, actions, editorElement) {
 
   moreElement.addEventListener('click', (event) => {
     if (event.target.closest('[data-action="show-more"]')) actions.showMore();
+  });
+
+  const sorter = enableDragSort(listElement, {
+    itemSelector: ROW,
+    handleSelector: '[data-action="drag"]',
+    getId: (element) => element.dataset.taskId,
+    isEnabled: () => drawn !== null && drawn.sortable,
+    onMove({ id, toIndex }) {
+      // A move that was refused leaves the model as it was, and no render would put the rows back.
+      if (!actions.moveTask(id, toIndex)) renderRows(drawn);
+    },
   });
 
   function dropLeaver(event) {
@@ -331,17 +371,66 @@ export function createTaskList(root, actions, editorElement) {
     return focusOn(entry.parts[name]) || focusOn(entry.parts.open);
   }
 
+  /**
+   * The task in whose row an element stands.
+   * @param {EventTarget|null} element  where a key was pressed, say
+   * @returns {{ id: string, control: 'toggle'|'open'|'drag'|null }|null} `control` says which of the
+   *   row's own controls the element is, null for anything else in the row (its editor); null
+   *   when the element is in no row, or in one that is leaving
+   */
+  function taskAt(element) {
+    const rowElement = element instanceof Element ? element.closest('[data-task-id]') : null;
+    const entry = rows.get(rowElement?.dataset.taskId);
+    if (!entry || entry.element !== rowElement) return null;
+    return { id: rowElement.dataset.taskId, control: CONTROLS.find((name) => entry.parts[name] === element) ?? null };
+  }
+
+  /**
+   * Move focus to the next row or the previous one: from a checkbox to the checkbox, from
+   * anything else to the title button. From outside the list, the next row is the first.
+   * @param {1|-1} step
+   * @returns {boolean} false when there is no such row, so that the key can do what it otherwise does
+   */
+  function focusBeside(step) {
+    const here = taskAt(document.activeElement);
+    let target = null;
+    if (here !== null) {
+      const sibling = step > 0 ? 'nextElementSibling' : 'previousElementSibling';
+      target = rows.get(here.id).element[sibling];
+      while (target && !target.matches(ROW)) target = target[sibling];
+    } else if (step > 0 && !listElement.contains(document.activeElement)) {
+      target = listElement.querySelector(`:scope > ${ROW}`);
+    }
+    const parts = rows.get(target?.dataset.taskId)?.parts;
+    if (!parts) return false;
+    // The title button of the open row is not there to take it.
+    return (here?.control === 'toggle' && focusOn(parts.toggle)) || focusOn(parts.open) || focusOn(parts.toggle);
+  }
+
   return {
     /** @param {object} list  the `list` part of the view model (see the top of this file) */
     render(list) {
       if (list === drawn) return;
+      if (!sameRows(drawn, list)) sorter.cancel();
       drawn = list;
       setAttr(listElement, 'aria-busy', list.loading ? 'true' : null);
+      setAttr(listElement, 'data-sortable', list.sortable);
       lock(list.locked);
       renderRows(list);
       renderEmpty(list.empty);
       renderMore(list.more);
     },
     focusTask,
+    taskAt,
+    focusBeside,
+
+    /**
+     * Scroll a task's row into view, as little as it takes: after a move, which leaves focus
+     * on a control that may have gone past the edge with its row.
+     * @param {string} id
+     */
+    reveal(id) {
+      rows.get(id)?.element.scrollIntoView({ block: 'nearest' });
+    },
   };
 }

@@ -20,12 +20,14 @@
  *             app.hold(task), app.release(id)   lingering
  *             app.draft()           what the add-task field would add now: { title, due, priority, list }
  *             app.orderAtTop()      the order that puts a new task above every row that reads as open
+ *             app.tasksInView()     every task of the view in the order it shows them, those beyond `Show more` included
  *             app.flush()           draw now, so that focus can be given to what was just drawn
  *             app.focusMain()       focus the main region
- *   ui      the interface modules, filled in by app.js once they exist: { toast, nav, header, banners, composer, editor, tasklist }
+ *   ui      the interface modules, filled in by app.js once they exist: { toast, nav, header, banners, composer, editor, tasklist, help }
  *
  * The actions:
  *   navigate(view)      show a view
+ *   openView(type)      show one of the four views, closing the open editor first: the keys 1 to 4
  *   setSort(sort)       the order of the rows in All tasks or in the list that is open
  *   setSearch(text), searchNow(), clearSearch()   the search field and its temporary view
  *   toggleDone(id)      complete or un-complete a task
@@ -33,12 +35,17 @@
  *   saveTask(id, patch) save what the editor changed
  *   moveToNewList(id, name)   create a list and put a task in it
  *   deleteTask(id)      delete a task
+ *   moveTask(id, toIndex), moveTaskBy(id, step)   put a task at another place in My order
  *   deleteCompleted()   delete every completed task
  *   newList(), renameList(id), nameList(text), cancelNaming()   the in-place name field of the navigation
  *   setListColor(id, color), deleteList(id)   the rest of a list's options
  *   undo()              reverse the most recent command that can be undone
  *   setDraft(text), pickDraft(kind, value), removeChip(kind), addTask()   the add-task field
  *   focusAddTask()      put focus where a new task is typed
+ *   startTask()         go to the add-task field from anywhere: the key N
+ *   focusSearch()       put focus in the search field
+ *   showShortcuts()     open the keyboard shortcuts dialog
+ *   closeInnermost()    close what is open, innermost first: Escape
  *   focusMain()         put focus on the main region, when what held it has gone
  *   removeSamples()     remove the starter tasks
  *   importLeftovers(), discardLeftovers()   tasks an earlier visit left in this browser
@@ -73,6 +80,7 @@
  */
 
 import { LIMITS, LIST_COLORS } from './model.js';
+import { moveInOrder } from './views.js';
 
 /** How many undos are kept. */
 const UNDO_KEPT = 20;
@@ -264,6 +272,34 @@ export function createActions({ store, app, ui }) {
     if (changed) announceView();
   }
 
+  /** Empty the search field and return to the view the person was in. Focus stays where it is. */
+  function clearSearch() {
+    if (app.state.search !== '') app.set({ search: '' });
+    leaveResults();
+  }
+
+  /**
+   * Put a task at another place among the tasks of the view, and say where it now stands:
+   * `Moved to position 3 of 8`. Only the task itself is given a new order, unless the orders
+   * around its new place have no room left between them.
+   * @param {string} id
+   * @param {number} toIndex  its place among the view's tasks after the move, counted from 0
+   * @returns {boolean} false when nothing moved: the view is not in My order, the task is at
+   *   that place already or at the end it was pushed against, or the store accepts no changes
+   */
+  function moveTask(id, toIndex) {
+    if (!app.model().list.sortable) return false;
+    const updates = moveInOrder(app.tasksInView(), id, toIndex);
+    // At the top or the bottom there is nowhere to go: nothing is changed, and nothing is said.
+    if (updates.length === 0) return false;
+    store.reorder(updates);
+    const tasks = app.tasksInView();
+    const position = tasks.findIndex((task) => task.id === id);
+    if (position !== toIndex) return false;
+    ui.toast.announce(`Moved to position ${position + 1} of ${tasks.length}`);
+    return true;
+  }
+
   /** Take the name field of the navigation away and return focus to the control it stood in for. */
   function cancelNaming() {
     const { naming } = app.state;
@@ -315,10 +351,16 @@ export function createActions({ store, app, ui }) {
     /** Show the results without waiting for the pause: Enter in the search field. */
     searchNow: showResults,
 
-    /** Empty the search field and return to the view the person was in. Focus stays where it is. */
-    clearSearch() {
-      if (app.state.search !== '') app.set({ search: '' });
-      leaveResults();
+    clearSearch,
+
+    /**
+     * Show one of the four views from the keyboard. An open editor closes first, saving what
+     * was typed, as it would on a click elsewhere.
+     * @param {'all'|'today'|'upcoming'|'completed'} type
+     */
+    openView(type) {
+      shutEditor();
+      navigate({ type });
     },
 
     /**
@@ -401,6 +443,27 @@ export function createActions({ store, app, ui }) {
       if (open) shutEditor();
       app.flush();
       undoable(`Deleted ${quoted(removed.title)}`, () => store.restoreTask(removed), () => ui.tasklist.focusTask(id));
+    },
+
+    moveTask,
+
+    /**
+     * Move a task one place up or down among the tasks of the view: Alt+ArrowUp, Alt+ArrowDown.
+     * Focus stays on the control that has it (the task list keeps it through the move). Where
+     * the rows are not in My order, say how to get there instead.
+     * @param {string} id
+     * @param {1|-1} step
+     */
+    moveTaskBy(id, step) {
+      if (locked()) return;
+      if (!app.model().list.sortable) {
+        ui.toast.announce('Switch to My order to reorder');
+        return;
+      }
+      const from = app.tasksInView().findIndex((task) => task.id === id);
+      if (from === -1 || !moveTask(id, from + step)) return;
+      app.flush();
+      ui.tasklist.reveal(id);
     },
 
     /**
@@ -573,6 +636,44 @@ export function createActions({ store, app, ui }) {
     },
 
     focusAddTask,
+
+    /**
+     * Go to where a new task is typed, from anywhere: an open editor closes first (saving what
+     * was typed), a view without an add-task field gives way to All tasks, and the lists panel
+     * of small screens closes over the field.
+     */
+    startTask() {
+      shutEditor();
+      const { type } = app.state.view;
+      if (type === 'completed' || type === 'search') navigate(ALL_TASKS);
+      if (app.state.listsOpen) app.set({ listsOpen: false });
+      app.flush();
+      focusAddTask();
+    },
+
+    /** Put focus in the search field. */
+    focusSearch() {
+      ui.nav.focusSearch();
+    },
+
+    /** Open the keyboard shortcuts dialog. Closing it returns focus to where it was. */
+    showShortcuts() {
+      ui.help.open();
+    },
+
+    /**
+     * Close what is open, innermost first: the editor, then the lists panel of small screens,
+     * then a search (clearing it). A menu, a popover, the name field of the navigation and the
+     * add-task field take their own Escape before this is asked.
+     * @returns {boolean} false when nothing was open
+     */
+    closeInnermost() {
+      if (shutEditor()) app.flush();
+      else if (app.state.listsOpen) closeLists();
+      else if (app.state.search !== '') clearSearch();
+      else return false;
+      return true;
+    },
 
     focusMain,
 

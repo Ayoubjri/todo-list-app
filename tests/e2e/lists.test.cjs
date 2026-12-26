@@ -339,6 +339,52 @@ test('below 900px New list, the options menu, renaming and deleting all work ins
   await app.close();
 });
 
+test('while the lists panel is open on a small screen the toast lies above it and stays usable: a list deleted in the panel is undone with a tap on Undo', async () => {
+  const app = await openApp({ saved: sample(), viewport: { width: 390, height: 844 }, touch: true });
+  const { page } = app;
+  const panelOpen = () => page.evaluate(() => document.getElementById('nav').hasAttribute('data-lists-open'));
+  await heading(page, 'All tasks').waitFor();
+  await button(page, 'Lists').tap();
+  await eventually(panelOpen, true);
+  await options(page, 'Home').tap();
+  await page.getByRole('menu', { name: 'List options' }).getByRole('menuitem', { name: 'Delete list' }).tap();
+  await eventually(() => lists(page), [['Work', 'blue']]);
+  assert.deepEqual(await toastText(page), ['Deleted list “Home”']);
+  assert.equal(await panelOpen(), true);
+
+  // Nothing lies over the toast, the toast lies over nothing of the panel, and it is not shut away.
+  const undo = button(page, 'Undo');
+  const layout = () =>
+    page.evaluate(() => {
+      const toasts = document.querySelector('[data-slot="toasts"]');
+      const action = toasts.querySelector('[data-action="undo"]').getBoundingClientRect();
+      const top = document.elementFromPoint(action.left + action.width / 2, action.top + action.height / 2);
+      const panel = document.getElementById('lists-panel').getBoundingClientRect();
+      return {
+        onTop: top?.closest('[data-action]')?.dataset.action,
+        inert: toasts.inert,
+        mainInert: document.getElementById('main').inert,
+        panelEndsAboveToast: Math.round(panel.bottom) <= Math.round(toasts.getBoundingClientRect().top),
+        undoHeight: action.height,
+      };
+    });
+  await eventually(layout, { onTop: 'undo', inert: false, mainInert: true, panelEndsAboveToast: true, undoHeight: 44 });
+  assert.equal(await page.getByText('Saved in this browser').isVisible(), true, 'the status line still shows above it');
+
+  await undo.tap();
+  await eventually(() => lists(page), [['Work', 'blue'], ['Home', 'green']]);
+  assert.deepEqual(await rows(page), ['Buy milk | ', 'Send invoice | Work', 'Renew passport | Work', 'Plan trip | Home']);
+  assert.equal(await panelOpen(), true, 'the panel stays open');
+  assert.equal(await focused(page), 'List options for “Home”', 'focus goes to what came back, inside the panel');
+  assert.equal(await undo.count(), 0);
+  // With the toast gone the panel reaches down to the index bar again.
+  await eventually(
+    () => page.evaluate(() => Math.round(document.getElementById('lists-panel').getBoundingClientRect().bottom) === Math.round(document.getElementById('lists-button').getBoundingClientRect().top)),
+    true,
+  );
+  await app.close();
+});
+
 test('a list name of 40 characters and right-to-left names fit the sidebar, the lists panel, the row tags and the menus at 390px and at 320px', async () => {
   const long = 'Quarterly planning and budgeting reviews';
   const unbroken = 'Supercalifragilisticexpialidocious-lists';
@@ -386,8 +432,15 @@ test('a list name of 40 characters and right-to-left names fit the sidebar, the 
     await options(page, unbroken).click();
     await page.getByRole('menu', { name: 'List options' }).waitFor();
     assert.deepEqual(await overflows(page), { outside: [], sideways: false }, `the options menu at ${width}px`);
-    const tops = await page.getByRole('menuitemradio').evaluateAll((all) => new Set(all.map((item) => Math.round(item.getBoundingClientRect().top))).size);
-    assert.equal(tops, 1, `the eight colours are one row at ${width}px`);
+    const swatches = await page.getByRole('menuitemradio').evaluateAll((all) =>
+      all.map((item) => {
+        const box = item.getBoundingClientRect();
+        return { top: Math.round(box.top), width: box.width, height: box.height };
+      }),
+    );
+    const perRow = [...new Set(swatches.map((swatch) => swatch.top))].map((top) => swatches.filter((swatch) => swatch.top === top).length);
+    assert.deepEqual(perRow, [4, 4], `the eight colours stand in two rows of four at ${width}px`);
+    assert.deepEqual(swatches.filter((swatch) => swatch.width < 44 || swatch.height < 44), [], `each is a 44px target at ${width}px`);
     await page.getByRole('menuitem', { name: 'Rename' }).click();
     await nameField(page).waitFor();
     assert.deepEqual(await overflows(page), { outside: [], sideways: false }, `the name field at ${width}px`);

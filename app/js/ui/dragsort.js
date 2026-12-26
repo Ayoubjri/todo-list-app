@@ -5,7 +5,7 @@
  * reported through `onMove`, and moving by keyboard belongs to whoever owns the keys.
  *
  * Exports
- *   enableDragSort(list, { itemSelector, handleSelector, getId, isEnabled, onMove })   returns { destroy() }
+ *   enableDragSort(list, { itemSelector, handleSelector, getId, isEnabled, onMove })   returns { cancel(), destroy() }
  *
  * - Rows are the list's own children that match `itemSelector`; they are looked up afresh at the start
  *   of every drag, so rows may come and go between drags. Rows may differ in height.
@@ -51,7 +51,8 @@ function scrollingBox(element) {
  * @param {(row: HTMLElement) => string} options.getId the id reported for a row
  * @param {() => boolean} [options.isEnabled] asked at the start of every drag; default: always
  * @param {(move: { id: string, fromIndex: number, toIndex: number }) => void} options.onMove
- * @returns {{ destroy: () => void }} destroy() cancels a drag in progress and removes every listener
+ * @returns {{ cancel: () => void, destroy: () => void }} cancel() puts a drag in progress back, for
+ *   an owner whose rows are about to change; destroy() does that and removes every listener
  */
 export function enableDragSort(list, { itemSelector, handleSelector, getId, isEnabled = () => true, onMove }) {
   const life = new AbortController();
@@ -259,6 +260,7 @@ export function enableDragSort(list, { itemSelector, handleSelector, getId, isEn
   list.addEventListener('lostpointercapture', cancelFor, { signal: life.signal });
 
   return {
+    cancel,
     destroy() {
       cancel();
       swallowing?.abort();

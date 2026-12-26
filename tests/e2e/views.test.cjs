@@ -129,7 +129,7 @@ test('navigation shows the four views with their open counts and the lists with 
   await app.close();
 });
 
-test('the header shows the title, the date and today’s progress; Completed shows its count instead', async () => {
+test('the header shows the title, the date and today’s progress; Completed shows its count instead, over a plain hairline without ticks', async () => {
   const app = await openApp({ saved: sample() });
   const { page } = app;
   const head = () =>
@@ -145,6 +145,7 @@ test('the header shows the title, the date and today’s progress; Completed sho
         completed: visible(slot('completed-count')),
         progress: visible(slot('progress')),
         measured: rule.hasAttribute('data-measured'),
+        ticks: getComputedStyle(slot('divisions')).borderLeftWidth !== '0px',
         p: rule.style.getPropertyValue('--p'),
         divisions: [...slot('divisions').children].map((division) => division.hasAttribute('data-done')),
         measureHidden: slot('divisions').closest('[aria-hidden="true"]') !== null,
@@ -156,6 +157,7 @@ test('the header shows the title, the date and today’s progress; Completed sho
     completed: null,
     progress: '1 of 3 done today',
     measured: true,
+    ticks: true,
     p: String(1 / 3),
     divisions: [true, false, false],
     measureHidden: true,
@@ -178,6 +180,7 @@ test('the header shows the title, the date and today’s progress; Completed sho
     completed: '2 completed',
     progress: null,
     measured: false,
+    ticks: false,
     p: '0',
     divisions: [],
     measureHidden: true,
@@ -188,6 +191,7 @@ test('the header shows the title, the date and today’s progress; Completed sho
   const idle = await openApp({ saved: savedWith({ a: { title: 'Buy milk' } }) });
   await idle.page.getByText('Nothing due today').waitFor();
   assert.equal(await idle.page.locator('[data-slot="dayrule"]').getAttribute('data-measured'), null);
+  assert.notEqual(await idle.page.locator('[data-slot="divisions"]').evaluate((scale) => getComputedStyle(scale).borderLeftWidth), '0px', 'a day with nothing due keeps the rule’s end ticks');
   await idle.close();
 });
 
@@ -366,8 +370,10 @@ test('Skip to tasks is the first control, shows only with focus, and moves focus
     await page.keyboard.press('Tab');
     assert.equal(await focused(page), stop, 'the field’s own pick buttons come first');
   }
-  await page.keyboard.press('Tab');
-  assert.equal(await focused(page), 'Complete “Buy milk”', 'the next Tab is in the list');
+  for (const stop of ['Reorder “Buy milk”', 'Complete “Buy milk”', 'Edit “Buy milk”']) {
+    await page.keyboard.press('Tab');
+    assert.equal(await focused(page), stop, 'then the first row: its handle, its checkbox, its title');
+  }
 
   // Completed has no add-task field.
   await page.getByRole('link', { name: /^Completed/ }).click();
@@ -410,20 +416,6 @@ test('titles, notes and list names are shown as text, never as markup', async ()
   await heading(page, hostile.slice(0, 40)).waitFor();
   assert.equal(await page.locator('#main img, #main b').count(), 0);
   assert.equal(await page.evaluate(() => document.body.dataset.pwned), undefined);
-  await app.close();
-});
-
-test('controls whose behaviour is not built yet stay out of sight (shorten this list as each one is wired)', async () => {
-  const app = await openApp({ saved: sample() });
-  const { page } = app;
-  await page.getByRole('checkbox', { name: 'Complete “Buy milk”' }).waitFor();
-  await page.getByRole('link', { name: /^Work/ }).hover();
-  await page.getByRole('textbox', { name: 'Add a task' }).focus();
-  await page.getByRole('button', { name: 'Add task' }).waitFor();
-
-  const notWired = [page.getByRole('button', { name: 'Keyboard shortcuts' }), page.getByRole('button', { name: /^Reorder/ })];
-  for (const control of notWired) assert.equal(await control.count(), 0, `${control} is out of sight`);
-
   await app.close();
 });
 

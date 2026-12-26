@@ -1,7 +1,7 @@
 /**
  * Navigation: the search field, the four views with their counts, the lists with their
- * options, `New list`, the save status line, and on small screens the index bar with the lists
- * panel that the `Lists` button opens.
+ * options, `New list`, `Keyboard shortcuts`, the save status line, and on small screens the
+ * index bar with the lists panel that the `Lists` button opens.
  *
  * Owns `#nav` and everything inside it. The same markup is a sidebar from 900px and three
  * pieces below that (search strip, index bar, lists panel); the stylesheet does the layout,
@@ -9,7 +9,7 @@
  *
  * Exports:
  *   createNav(root, actions)  →  { render(nav), focusPanel(), focusListsButton(), panelHasFocus(),
- *                                  focusNameField(), focusList(id, part), focusNewList() }
+ *                                  focusNameField(), focusList(id, part), focusNewList(), focusSearch() }
  *
  * `nav` is the `nav` part of the view model built in app.js:
  *   {
@@ -33,14 +33,12 @@
  *
  * The name field (`tpl-list-name`) is one element, put into the row it stands in for while
  * `nav.naming` says so. What is typed in it stays in the field; Enter or leaving the field
- * hands it to `actions.nameList`, Escape calls `actions.cancelNaming`.
+ * hands it to `actions.nameList`, Escape calls `actions.cancelNaming`. Every other Escape is
+ * a shortcut like any key (app.js): it closes the panel, then ends a search.
  *
  * A list's options menu floats in the layer outside the navigation (ui/popover.js). It is
  * closed before its row goes. A row that leaves while it holds focus hands focus to the same
  * control of the next list, else the one before, else to `New list`.
- *
- * Not here yet (hidden through NOT_WIRED_YET in app.js): `Keyboard shortcuts`. Whoever wires
- * it adds a branch to the delegated `click` listener below and calls an action.
  */
 import { cloneTemplate, control, focusOn, setAttr, setText, slot } from './dom.js';
 import { openMenu } from './popover.js';
@@ -89,6 +87,8 @@ export function createNav(root, actions) {
       actions.newList();
     } else if (action === 'list-options') {
       openOptions(pressed);
+    } else if (action === 'show-shortcuts') {
+      actions.showShortcuts();
     } else if (event.target.closest('a')) {
       // Choosing a view ends a search, also when it is the view the search would return to.
       if (drawn.search !== '') actions.clearSearch();
@@ -119,13 +119,10 @@ export function createNav(root, actions) {
     if (wasOpen && !isOpen() && event.relatedTarget === null) focusOn(listsButton);
   });
 
-  // Escape closes the innermost thing: the name field, then the panel, then a search.
+  // Escape in the name field takes the field away and nothing more.
   root.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || event.isComposing) return;
-    if (event.target === nameField?.input) actions.cancelNaming();
-    else if (isOpen()) actions.closeLists();
-    else if (event.target === searchInput && drawn.search !== '') actions.clearSearch();
-    else return;
+    if (event.key !== 'Escape' || event.isComposing || event.target !== nameField?.input) return;
+    actions.cancelNaming();
     event.preventDefault();
   });
 
@@ -308,5 +305,11 @@ export function createNav(root, actions) {
      * @returns {boolean} false when the button cannot take focus (disabled, or in the closed panel)
      */
     focusNewList: () => focusOn(newListButton),
+
+    /**
+     * Move focus to the search field.
+     * @returns {boolean}
+     */
+    focusSearch: () => focusOn(searchInput),
   };
 }

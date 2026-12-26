@@ -11,10 +11,14 @@
  *                  A character matches the character typed, whatever Caps Lock and Shift are doing
  *                  ('j' matches 'J'; '?' matches wherever the layout keeps it). A named key such as
  *                  'Enter' matches only without Shift.
+ *                  A letter or a digit also matches by the key's place on the keyboard when the
+ *                  layout types something outside ASCII there (Persian, Arabic, Cyrillic and other
+ *                  layouts without Latin letters): 'j' matches `KeyJ` typing "ت" or "о". A layout
+ *                  that types another ASCII character there (AZERTY, Dvorak) goes by the character.
  *   run(event)     returning false means "not mine": the next binding for the key is tried and, when
  *                  none takes it, the browser does what it would have done. Anything else takes the
  *                  key, and its default action is prevented.
- *   mod            needs Ctrl (Cmd on macOS) and nothing else: Ctrl+Z, not Ctrl+Shift+Z.
+ *   mod            needs Ctrl or Cmd, one of them and nothing else: Ctrl+Z or Cmd+Z, not Ctrl+Shift+Z.
  *   alt            needs Alt and nothing else.
  *                  Without mod or alt, a binding never runs while Ctrl, Cmd or Alt is held.
  *   allowInFields  also runs while focus is in a text field, a select, or anything marked
@@ -45,9 +49,22 @@ const NOT_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'ran
  * @property {boolean} [repeat]
  */
 
-/** @returns {boolean} true where Cmd, not Ctrl, is the key for commands */
-function isApple() {
-  return /mac|iphone|ipad|ipod/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+/** The place of a letter or digit key on the keyboard, as `KeyboardEvent.code` names it. */
+const PLACE = /^(?:Key|Digit)([A-Z0-9])$/;
+/** A letter of the Latin script, with or without an accent. */
+const LATIN = /\p{Script=Latin}/u;
+
+/**
+ * The letter or digit a key stands for where its layout types something else: the one printed on
+ * that key of a Latin keyboard. Only for layouts that have no Latin letters: a key that types
+ * an ASCII character or an accented Latin letter (the "é" on the 2 of a French keyboard) means
+ * what it types.
+ * @param {KeyboardEvent} event
+ * @returns {string|null} lower case; null when the key typed an ASCII character or a Latin letter, or is no letter or digit key
+ */
+function placed(event) {
+  if ([...event.key].length !== 1 || event.key.codePointAt(0) < 0x80 || LATIN.test(event.key)) return null;
+  return PLACE.exec(event.code ?? '')?.[1].toLowerCase() ?? null;
 }
 
 /**
@@ -67,18 +84,18 @@ function placeOf(target) {
  * @returns {boolean} true when the event is this binding's key with this binding's modifiers
  */
 function matches(binding, event) {
-  const mod = isApple() ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (binding.mod) {
-    if (!mod || event.altKey || event.shiftKey) return false;
+    if (event.ctrlKey === event.metaKey || event.altKey || event.shiftKey) return false;
   } else if (binding.alt) {
     if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
   } else if (event.ctrlKey || event.metaKey || event.altKey) {
     return false;
   }
   const typed = event.key.toLowerCase();
+  const byPlace = placed(event);
   return binding.keys.some((key) =>
     // Shift is part of typing a character (and may be needed for it), but changes what a named key means.
-    key.length === 1 ? key.toLowerCase() === typed : key === event.key && !event.shiftKey,
+    key.length === 1 ? key.toLowerCase() === typed || key.toLowerCase() === byPlace : key === event.key && !event.shiftKey,
   );
 }
 

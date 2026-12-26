@@ -9,16 +9,16 @@ after(teardown);
 
 const keysOf = async (page) => (await logOf(page)).filter((line) => line.startsWith('key: ')).map((line) => line.slice(5));
 
-test('a key runs its binding: letters whatever Shift and Caps Lock do, “?” by the character, Ctrl or Cmd for mod, Alt for alt, and nothing else held', async () => {
+test('a key runs its binding: letters whatever Shift and Caps Lock do or by the key’s place where the layout has no Latin letters, “?” by the character, Ctrl or Cmd for mod, Alt for alt, and nothing else held', async () => {
   const app = await openWidgets();
   const { page } = app;
 
   const presses = [
     ['j', 'next'], ['Shift+J', 'next'], ['ArrowDown', 'next'], ['k', 'previous'], ['ArrowUp', 'previous'], ['x', 'complete'],
-    ['Delete', 'delete'], ['Backspace', 'delete'], ['1', '1'], ['Control+z', 'undo'], ['Alt+ArrowUp', 'move up'],
+    ['Delete', 'delete'], ['Backspace', 'delete'], ['1', '1'], ['Control+z', 'undo'], ['Meta+z', 'undo'], ['Alt+ArrowUp', 'move up'],
     // Held with something the binding does not ask for: not a shortcut.
-    ['Control+j', null], ['Alt+j', null], ['Meta+j', null], ['Control+Shift+Z', null], ['Meta+z', null], ['Alt+Control+ArrowUp', null],
-    ['Shift+ArrowDown', null], ['Shift+Delete', null], ['Control+Alt+z', null],
+    ['Control+j', null], ['Alt+j', null], ['Meta+j', null], ['Control+Shift+Z', null], ['Control+Meta+z', null], ['Alt+Control+ArrowUp', null],
+    ['Shift+ArrowDown', null], ['Shift+Delete', null], ['Control+Alt+z', null], ['Meta+Shift+Z', null],
     // A binding that returns false passes the key on to the next one.
     ['q', 'q, second binding'],
   ];
@@ -29,11 +29,22 @@ test('a key runs its binding: letters whatever Shift and Caps Lock do, “?” b
     assert.deepEqual(await keysOf(page), expected, `after ${keys}`);
   }
 
-  // Where Cmd is the command key, mod means Cmd and Ctrl+Z is nothing.
-  await page.evaluate(() => Object.defineProperty(navigator, 'userAgentData', { get: () => ({ platform: 'macOS' }), configurable: true }));
-  await page.keyboard.press('Meta+z');
-  await page.keyboard.press('Control+z');
-  expected.push('undo');
+  // A layout without Latin letters types its own character: the key's place on the keyboard decides
+  // (Cyrillic о and Persian ط on J and X, я with Ctrl on Z, a Persian digit). A layout that types
+  // another ASCII character or a Latin letter there goes by the character (Dvorak has ";" on Z
+  // and "q" on X; a French keyboard has "é" on a digit key).
+  await page.evaluate(() => {
+    const send = (key, code, more = {}) => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true, cancelable: true, ...more }));
+    send('о', 'KeyJ');
+    send('ط', 'KeyX');
+    send('я', 'KeyZ', { ctrlKey: true });
+    send('۱', 'Digit1');
+    send(';', 'KeyZ', { ctrlKey: true });
+    send('q', 'KeyX');
+    send('é', 'Digit1');
+    send('؟', 'Slash', { shiftKey: true });
+  });
+  expected.push('next', 'complete', 'undo', '1', 'q, second binding');
   assert.deepEqual(await keysOf(page), expected);
 
   // Text being composed is not a shortcut, nor is a key something else has already dealt with.

@@ -46,7 +46,7 @@ const titles = (page) =>
     .locator('#tasks > li[data-task-id]:not([data-leaving])')
     .evaluateAll((rows) => rows.map((row) => (row.hasAttribute('data-done') ? '✓ ' : '') + row.querySelector('[data-slot="title"]').textContent));
 
-test('typing in the search field shows the results after a 120 ms pause, as a temporary view titled Search with no add-task field', async () => {
+test('typing in the search field shows the results after a 120 ms pause, as a temporary view titled Search with no add-task field and the number of results in the date’s place', async () => {
   const app = await openApp({ saved: sample() });
   const { page } = app;
   await box(page, 'Buy milk').waitFor();
@@ -76,8 +76,16 @@ test('typing in the search field shows the results after a 120 ms pause, as a te
     date: document.querySelector('[data-slot="date"]').textContent,
     progress: document.querySelector('[data-slot="progress"]').hidden,
     measured: document.querySelector('[data-slot="dayrule"]').hasAttribute('data-measured'),
+    ticks: getComputedStyle(document.querySelector('[data-slot="divisions"]')).borderLeftWidth !== '0px',
   }));
-  assert.deepEqual(head, { composer: true, sort: true, date: '', progress: true, measured: false });
+  assert.deepEqual(head, { composer: true, sort: true, date: '', progress: true, measured: false, ticks: false });
+  const results = page.locator('#main [data-slot="completed-count"]');
+  assert.equal(await results.textContent(), '4 results');
+  const where = await page.evaluate(() => {
+    const area = (name) => document.querySelector(`#main [data-slot="${name}"]`).getBoundingClientRect();
+    return { sameLine: Math.abs(area('completed-count').top - area('date').top) < 1, sameStart: Math.abs(area('completed-count').left - area('title').left) < 1 };
+  });
+  assert.deepEqual(where, { sameLine: true, sameStart: true }, 'where the date stands in the other views');
   // A row says which list it is in and when it is due, as anywhere else.
   assert.equal(
     await page.locator('#tasks > li[data-task-id="oat"] [data-slot="list-name"], #tasks > li[data-task-id="oat"] [data-slot="due-label"]').evaluateAll((all) => all.map((part) => part.textContent.trim()).join(', ')),
@@ -87,6 +95,7 @@ test('typing in the search field shows the results after a 120 ms pause, as a te
   // Every word has to match; a list's name counts too; case and accents do not.
   await search(page).fill('MILK öat');
   await eventually(() => titles(page), ['Oat milk for Sam']);
+  assert.equal(await results.textContent(), '1 result');
   await search(page).fill('home');
   await eventually(() => titles(page), ['Oat milk for Sam', 'File taxes']);
   assert.equal(await announced(page), 'Search, 2 tasks');
@@ -95,6 +104,7 @@ test('typing in the search field shows the results after a 120 ms pause, as a te
   await search(page).fill('zebra <b>');
   await page.getByText('No tasks match “zebra <b>”.').waitFor();
   assert.deepEqual(await titles(page), []);
+  assert.equal(await results.textContent(), '', 'with no results the empty state speaks');
   assert.equal(await heading(page, 'Search').count(), 1);
 
   await app.close();

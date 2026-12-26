@@ -27,6 +27,10 @@
  * actions.js calls before anything that closes the editor or needs the task as it reads.
  * An empty title is not saved.
  *
+ * Text that was unsaved before a reload comes back through `restore()`: into the fields when
+ * the task's editor is drawn again, or straight to the store (`letGo()`) when the task has no
+ * row in the view that came back.
+ *
  * Never lose typing, never overwrite it. `typed` says which of the two fields the person has
  * changed since it was last saved. A render writes a field only while it has neither focus
  * nor unsaved typing, so the person's own save coming back, or a change from another device,
@@ -285,6 +289,20 @@ export function createEditor(actions) {
     }
   }
 
+  /**
+   * Save what was typed before a reload for a task whose editor was never drawn again (its row
+   * is not in the view that came back): the text is saved at once, since no field will hold it.
+   */
+  function saveRestored() {
+    const values = restored;
+    restored = null;
+    if (values === null) return;
+    const patch = {};
+    if (typeof values.title === 'string' && values.title.trim() !== '') patch.title = values.title;
+    if (typeof values.notes === 'string') patch.notes = values.notes;
+    if (Object.keys(patch).length > 0) actions.saveTask(values.id, patch);
+  }
+
   return {
     /** The editor's root element, for the task list to place in the open row. */
     element,
@@ -329,6 +347,7 @@ export function createEditor(actions) {
     /** Save what was typed and close the editor's own menu or calendar: before the editor closes or another task opens. */
     letGo() {
       commit();
+      saveRestored();
       closePopover();
     },
 

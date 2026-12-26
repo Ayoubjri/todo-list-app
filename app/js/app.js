@@ -12,7 +12,6 @@
  * their part of the model and call actions. Nothing is drawn outside render().
  *
  * This file, top to bottom:
- *   NOT_WIRED_YET     controls kept hidden until their behaviour exists
  *   Preferences       the 'todolist:ui' conveniences in localStorage
  *   Routing           hash names and views
  *   Interface state   what is on screen, apart from the data
@@ -20,8 +19,9 @@
  *   The draft         what the add-task field would add
  *   View model        buildModel() and one function per region
  *   Render loop       invalidate(), render(), flush()
- *   Surroundings      the day, the window's width, how long a save has been running, what is wrong with saving
+ *   Surroundings      the day, the window's width, the toast's height, how long a save has been running, what is wrong with saving
  *   Reload            interfaceSnapshot() and restoreInterface()
+ *   Keys              the keyboard shortcuts: which key gives which command
  *   Boot              wiring, in the order the page needs it
  *
  * How to add to it:
@@ -35,7 +35,7 @@
  *     it reads belongs in that list.
  *   - A new region: a factory in ui/ with `render(part)`, created in the Boot section, added
  *     to `modules` (so that actions can reach its focus helpers) and called in render().
- *   - A command: in actions.js, never here.
+ *   - A command: in actions.js, never here. A key for it: a binding in shortcutBindings().
  */
 import { createActions } from './actions.js';
 import { addDays, formatDue, formatLong, isKey, msUntilNextDay, toKey, todayKey } from './dates.js';
@@ -48,31 +48,10 @@ import { isTextField, slot } from './ui/dom.js';
 import { createEditor } from './ui/editor.js';
 import { createHeader } from './ui/header.js';
 import { createNav } from './ui/nav.js';
+import { installShortcuts, openShortcutsHelp } from './ui/shortcuts.js';
 import { createTaskList } from './ui/tasklist.js';
 import { createToast } from './ui/toast.js';
 import { SORTS, countOpen, groupByDue, orderAtTop, progressToday, tasksForView } from './views.js';
-
-// ---------------------------------------------------------------- NOT_WIRED_YET
-
-/**
- * Controls that are in the markup but whose behaviour is not built yet. Each is kept `hidden`
- * so that the app never shows a control that does nothing. Whoever wires a control removes
- * its entry here (and from the test of the same name in tests/e2e/views.test.cjs).
- *
- * The drag handles are not in this list: they show only while `#tasks` has `data-sortable`,
- * which nothing sets yet.
- */
-const NOT_WIRED_YET = [
-  '#shortcuts-button', // the keyboard shortcuts dialog
-];
-
-/** Hide them in the page and inside the templates, so that every clone is born hidden. */
-function hideWhatIsNotWired() {
-  const roots = [document, ...[...document.querySelectorAll('template')].map((template) => template.content)];
-  for (const root of roots) {
-    for (const element of root.querySelectorAll(NOT_WIRED_YET.join(','))) element.hidden = true;
-  }
-}
 
 // ---------------------------------------------------------------- constants
 
@@ -386,6 +365,17 @@ function placedTasks(tasks) {
 }
 
 /**
+ * Every task of the view in the order it shows them, the ones beyond `Show more` included: what
+ * a task is moved among. A lingering task and the open one stand where they are shown.
+ * @returns {readonly object[]}
+ */
+function tasksInView() {
+  const data = store.getState();
+  const { view, today } = interfaceState;
+  return tasksForView(placedTasks(data.tasks).placed, view, { today, sort: sortOf(view), lists: data.lists });
+}
+
+/**
  * The order that puts a new task above every row that reads as open: the open tasks, and a
  * task just completed that still lingers among them.
  * @returns {number}
@@ -439,7 +429,7 @@ function buildModel(data) {
   const rows = listModel(data, !ready || (view.type === 'list' && list === null));
   return {
     nav: navModel(data, ready),
-    header: headerModel(data, ready, list),
+    header: headerModel(data, ready, list, rows.total),
     banners: bannersModel(data),
     composer: composerModel(data, ready),
     list: rows,
@@ -506,16 +496,23 @@ function sortOf(view) {
   return view.type === 'list' ? (sort.lists[view.listId] ?? 'manual') : 'manual';
 }
 
-function headerModel(data, ready, list) {
+/**
+ * @param {number} shown  how many tasks the view holds
+ */
+function headerModel(data, ready, list, shown) {
   const { view, today } = interfaceState;
-  if (view.type === 'search') return { title: SEARCH_TITLE, date: null, progress: null, completed: null, sort: null, deleteCompleted: null };
+  if (view.type === 'search') {
+    // With no results the empty state speaks, and the header says nothing.
+    const results = shown === 1 ? '1 result' : `${shown.toLocaleString('en-US')} results`;
+    return { title: SEARCH_TITLE, date: null, progress: null, count: ready && shown > 0 ? results : '', sort: null, deleteCompleted: null };
+  }
   if (view.type === 'completed') {
     const count = data.tasks.filter((task) => task.done).length;
     return {
       title: VIEW_TITLES.completed,
       date: null,
       progress: null,
-      completed: ready ? `${count} completed` : '',
+      count: ready ? `${count} completed` : '',
       sort: null,
       // With nothing to delete, or a store that accepts no changes, the button stays but cannot be pressed.
       deleteCompleted: { disabled: count === 0 || data.problem === 'lost' },
@@ -530,7 +527,7 @@ function headerModel(data, ready, list) {
     const chosen = sortOf(view);
     sort = { label: SORT_LABELS[chosen], choices: SORTS.map((value) => ({ value, label: SORT_LABELS[value], checked: value === chosen })) };
   }
-  return { title, date: { key: today, text: formatLong(today) }, progress: { done, total, text }, completed: null, sort, deleteCompleted: null };
+  return { title, date: { key: today, text: formatLong(today) }, progress: { done, total, text }, count: null, sort, deleteCompleted: null };
 }
 
 /** The banners that apply, in the order they stack. While the store accepts no changes, the buttons that would make one are disabled. */
@@ -707,7 +704,7 @@ function listModel(data, loading) {
 function makeListModel(data, loading, locked) {
   const { view, today, pages } = interfaceState;
   const key = nameOfView(view) ?? view.type;
-  if (loading) return { key, loading, locked, sections: [], empty: null, more: false, total: 0, shown: 0, openId: null };
+  if (loading) return { key, loading, locked, sortable: false, sections: [], empty: null, more: false, total: 0, shown: 0, openId: null };
 
   const { placed, real } = placedTasks(data.tasks);
   const tasks = tasksForView(placed, view, { today, sort: sortOf(view), lists: data.lists });
@@ -730,6 +727,8 @@ function makeListModel(data, loading, locked) {
     key,
     loading,
     locked,
+    /** The rows are in My order and the store takes a new one: the handles show. */
+    sortable: (view.type === 'all' || view.type === 'list') && sortOf(view) === 'manual' && !locked,
     sections,
     empty: tasks.length === 0 ? emptyStateOf(view) : null,
     more: tasks.length > limit,
@@ -786,7 +785,7 @@ function render() {
   }
 
   // While the lists panel is open on a small screen, everything outside the navigation is out of
-  // reach, except the layer where a list's options menu floats.
+  // reach, except the layer where a list's options menu floats and the toast with its `Undo`.
   for (const element of outsideNavigation) {
     if (element.inert !== model.nav.listsOpen) element.inert = model.nav.listsOpen;
   }
@@ -837,6 +836,21 @@ function watchTheWidth() {
     flush();
     if (focusWasInPanel && narrowWindow.matches) modules.nav.focusListsButton();
   });
+}
+
+/**
+ * Tell the stylesheet how tall the toast's band is (`--toast-h`), so that the open lists panel
+ * of small screens ends above it: a toast wraps, and no rule can know its height.
+ */
+function watchTheToast() {
+  const toasts = slot(document, 'toasts');
+  let height = 0;
+  new ResizeObserver(() => {
+    if (toasts.offsetHeight === height) return;
+    height = toasts.offsetHeight;
+    if (height > 0) document.documentElement.style.setProperty('--toast-h', `${height}px`);
+    else document.documentElement.style.removeProperty('--toast-h');
+  }).observe(toasts);
 }
 
 let savingTimer = 0;
@@ -944,9 +958,64 @@ function restoreInterface(snapshot) {
   if (ours && hash !== name) window.location.replace(`#${name}`);
 }
 
+// ---------------------------------------------------------------- keys
+
+/**
+ * The keyboard shortcuts, as ui/shortcuts.js takes them: which key gives which command. That
+ * module decides when a key is a shortcut at all (never while typing in a field, or inside the
+ * editor, a menu, a popover or a dialog, unless a binding says `allowInFields`); a binding
+ * that returns false leaves the key to the browser.
+ *
+ * The "focused task" is the row that holds keyboard focus (tasklist.taskAt). A binding that
+ * needs one and finds none is not a shortcut: the key does what it does on any page.
+ * @returns {import('./ui/shortcuts.js').Binding[]}
+ */
+function shortcutBindings() {
+  const { tasklist } = modules;
+  /** Run a command on the task whose own control (handle, checkbox, title) holds focus. */
+  const onTask = (command) => (event) => {
+    const task = tasklist.taskAt(event.target);
+    return task !== null && task.control !== null ? command(task) : false;
+  };
+  /**
+   * Alt+arrows move the row that holds focus, from any of its controls, the open editor's
+   * buttons included. A text field and a radio group keep the key: there it moves the caret
+   * (by paragraph, on a Mac) or the choice.
+   */
+  const move = (step) => (event) => {
+    const task = tasklist.taskAt(event.target);
+    if (task === null || isTextField(event.target) || event.target.type === 'radio') return false;
+    return actions.moveTaskBy(task.id, step);
+  };
+  const view = (type) => () => actions.openView(type);
+
+  return [
+    { keys: ['n'], run: () => actions.startTask() },
+    { keys: ['/'], run: () => actions.focusSearch() },
+    { keys: ['1'], run: view('all') },
+    { keys: ['2'], run: view('today') },
+    { keys: ['3'], run: view('upcoming') },
+    { keys: ['4'], run: view('completed') },
+    { keys: ['ArrowUp'], alt: true, allowInFields: true, repeat: true, run: move(-1) },
+    { keys: ['ArrowDown'], alt: true, allowInFields: true, repeat: true, run: move(1) },
+    { keys: ['ArrowDown', 'j'], repeat: true, run: () => tasklist.focusBeside(1) },
+    { keys: ['ArrowUp', 'k'], repeat: true, run: () => tasklist.focusBeside(-1) },
+    // Enter on the title button is that button's own click; on the row's other controls it opens the task too.
+    { keys: ['Enter'], run: onTask((task) => (task.control === 'open' ? false : actions.openTask(task.id))) },
+    { keys: ['x'], run: onTask((task) => actions.toggleDone(task.id)) },
+    { keys: ['Delete', 'Backspace'], run: onTask((task) => actions.deleteTask(task.id)) },
+    // In a text field Ctrl+Z is the field's own undo; on the editor's buttons it is the list's.
+    { keys: ['z'], mod: true, allowInFields: true, run: (event) => (isTextField(event.target) ? false : actions.undo()) },
+    // The Arabic question mark is what Shift and the same key type on Persian and Arabic layouts.
+    { keys: ['?', '؟'], run: () => actions.showShortcuts() },
+    // A menu, a popover, the name field of the navigation and the add-task field take their own Escape first.
+    { keys: ['Escape'], allowInFields: true, run: () => actions.closeInnermost() },
+  ];
+}
+
 // ---------------------------------------------------------------- boot
 
-const outsideNavigation = [document.getElementById('skip'), main, slot(document, 'toasts')];
+const outsideNavigation = [document.getElementById('skip'), main];
 
 const app = {
   get state() {
@@ -963,6 +1032,7 @@ const app = {
   release,
   draft: () => readDraft(store.getState()),
   orderAtTop: orderAtTopOfOpen,
+  tasksInView,
   flush,
   focusMain: () => main.focus(),
 };
@@ -975,6 +1045,7 @@ modules.banners = createBanners(slot(main, 'banners'), actions);
 modules.composer = createComposer(document.getElementById('composer'), actions);
 modules.editor = createEditor(actions);
 modules.tasklist = createTaskList(main, actions, modules.editor.element);
+modules.help = { open: () => openShortcutsHelp(document.getElementById('shortcuts')) };
 
 function onStoreChange(data) {
   // Styles and tests rely on these two, so they follow the store at once, not a frame later.
@@ -995,22 +1066,11 @@ function onHashChange() {
   // The address does not know about a search: when it comes to name the view the search will
   // return to (put right at start, or after that view's link was followed), the results stay.
   if (searchFrom !== null && nameOfView(searchFrom.view) === nameOfView(view)) return;
+  // The echo of a step the app took itself (a key, or N from Completed): that view is shown
+  // already, and what has been typed in the search field since must not be emptied by it.
+  if (interfaceState.view.type !== 'search' && nameOfView(interfaceState.view) === nameOfView(view)) return;
   if (listIsGone(view, store.getState())) actions.navigate(ALL_TASKS, { hash: 'replace' });
   else actions.navigate(view, { hash: 'keep' });
-}
-
-function onKeydown(event) {
-  if (event.defaultPrevented) return;
-  // Escape that nothing nearer took (a menu, the editor, the lists panel) ends a search.
-  if (event.key === 'Escape' && !event.isComposing && interfaceState.search !== '') {
-    event.preventDefault();
-    actions.clearSearch();
-    return;
-  }
-  const undo = event.key?.toLowerCase() === 'z' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
-  if (!undo || isTextField(event.target)) return;
-  event.preventDefault();
-  actions.undo();
 }
 
 /**
@@ -1028,16 +1088,15 @@ function start(snapshot) {
     store.flush();
   });
   window.addEventListener('hashchange', onHashChange);
-  document.addEventListener('keydown', onKeydown);
+  installShortcuts(shortcutBindings());
   document.getElementById('skip').addEventListener('click', () => actions.focusAddTask());
   watchTheDay();
   watchTheWidth();
+  watchTheToast();
 
   store.start();
   flush();
 }
-
-hideWhatIsNotWired();
 
 const hot = window.claude?.hot;
 hot?.snapshot?.(() => interfaceSnapshot());
