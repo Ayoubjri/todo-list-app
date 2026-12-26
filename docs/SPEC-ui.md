@@ -31,6 +31,7 @@ app/                 the published site: nothing but the files the page needs go
   js/actions.js      every command a person can give (add, complete, delete, move, undo...), in one place
   js/ui/dom.js       small DOM helpers (element builder that only ever sets text, icon helper, focus helpers)
   js/ui/nav.js       navigation: views, lists, counts, search field, status line, the index bar and lists panel on small screens
+  js/ui/header.js    the main header: title, date, today's progress, the Completed count
   js/ui/tasklist.js  the task list: sections, rows, empty and loading states
   js/ui/editor.js    the in-place task editor that a row expands into
   js/ui/composer.js  the add-task field with shorthand chips
@@ -162,7 +163,7 @@ Clicking anywhere on the row that is not a control opens the editor.
 
 How to linger: `app.js` keeps a map of task id to the task as it was before the toggle, with a timer per entry. While an id is in the map, the view model is computed as if the task still had its old `done` value (so it keeps its position in every view), but the row is drawn with the real one. Navigation counts and today's progress always use the real state, so they change at once. When the row finally leaves and it holds keyboard focus, focus moves to the same control in the next row (or the previous one, or the add-task field when the view is now empty). Under reduced motion the row still lingers, then disappears without animation.
 
-**Sections.** Today shows `Overdue` (when not empty) and `Today`. Upcoming groups by day (`groupByDue`): heading `Tomorrow`, a weekday name for the next six days, otherwise the date; each heading carries the full date. Completed and the other views are flat. More than 200 rows in a view: show the first 200 and a `Show more` button that adds 200 at a time.
+**Sections.** Today shows `Overdue` (when not empty) and `Today`. Upcoming groups by day (`groupByDue`): heading `Tomorrow`, a weekday name for the next six days, otherwise the date; each heading carries the full date. Completed and the other views are flat. A row does not repeat its section's heading: in Upcoming, and under `Today` in the Today view, rows show no due date; rows under `Overdue` keep theirs. More than 200 rows in a view: show the first 200 and a `Show more` button that adds 200 at a time.
 
 **Empty states** (an invitation to act, in the interface's voice):
 - All tasks: `No tasks yet.` / `Add your first one above.`

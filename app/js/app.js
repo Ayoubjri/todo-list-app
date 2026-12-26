@@ -1,0 +1,637 @@
+/**
+ * The entry module. It creates the store, holds the interface state, turns the address into
+ * a view, derives one plain view model per render and hands each interface module its part.
+ *
+ *   store (data) ─┐
+ *                 ├─► buildModel() ─► nav.render(model.nav), header.render(model.header), tasklist.render(model.list)
+ *   interfaceState┘
+ *        ▲
+ *        └── actions.js changes both, called by the interface modules' event handlers
+ *
+ * Data flows one way. Interface modules never read the store and never keep tasks; they get
+ * their part of the model and call actions. Nothing is drawn outside render().
+ *
+ * This file, top to bottom:
+ *   NOT_WIRED_YET     controls kept hidden until their behaviour exists
+ *   Preferences       the 'todolist:ui' conveniences in localStorage
+ *   Routing           hash names and views
+ *   Interface state   what is on screen, apart from the data
+ *   Lingering         a toggled task keeps its place for 900 ms
+ *   View model        buildModel() and one function per region
+ *   Render loop       invalidate(), render(), flush()
+ *   Surroundings      the day, the window's width, how long a save has been running
+ *   Reload            interfaceSnapshot() and restoreInterface()
+ *   Boot              wiring, in the order the page needs it
+ *
+ * How to add to it:
+ *   - A piece of interface state: a field in `interfaceState`, changed through `app.set()`
+ *     from an action. If it should outlive a reload, add it to interfaceSnapshot() and
+ *     restoreInterface(); if it should outlive the visit, to the preferences.
+ *   - Something new on screen: a field in the view model, filled by the function for its
+ *     region (navModel, headerModel, listModel) from the store's state and the interface
+ *     state, and drawn by that region's module. `banners` and `composer` are there, empty,
+ *     for the modules that will draw them.
+ *   - A new region: a factory in ui/ with `render(part)`, created in the Boot section, added
+ *     to `modules` (so that actions can reach its focus helpers) and called in render().
+ *   - A command: in actions.js, never here.
+ */
+import { createActions } from './actions.js';
+import { formatDue, formatLong, msUntilNextDay, toKey, todayKey } from './dates.js';
+import { PRIORITIES } from './model.js';
+import { createStore } from './store.js';
+import { isTextField, slot } from './ui/dom.js';
+import { createHeader } from './ui/header.js';
+import { createNav } from './ui/nav.js';
+import { createTaskList } from './ui/tasklist.js';
+import { createToast } from './ui/toast.js';
+import { countOpen, groupByDue, progressToday, tasksForView } from './views.js';
+
+// ---------------------------------------------------------------- NOT_WIRED_YET
+
+/**
+ * Controls that are in the markup but whose behaviour is not built yet. Each is kept `hidden`
+ * so that the app never shows a control that does nothing. Whoever wires a control removes
+ * its entry here (and from the test of the same name in tests/e2e/views.test.cjs).
+ *
+ * The drag handles are not in this list: they show only while `#tasks` has `data-sortable`,
+ * which nothing sets yet.
+ */
+const NOT_WIRED_YET = [
+  '#composer', // the add-task field
+  '[data-form="search"]', // search
+  '[data-slot="new-list"]', // creating a list
+  '[data-action="list-options"]', // a list's options menu (the button is in tpl-nav-list)
+  '#sort', // the sort menu
+  '#delete-completed', // deleting completed tasks
+  '#shortcuts-button', // the keyboard shortcuts dialog
+];
+
+/** Hide them in the page and inside the templates, so that every clone is born hidden. */
+function hideWhatIsNotWired() {
+  const roots = [document, ...[...document.querySelectorAll('template')].map((template) => template.content)];
+  for (const root of roots) {
+    for (const element of root.querySelectorAll(NOT_WIRED_YET.join(','))) element.hidden = true;
+  }
+}
+
+// ---------------------------------------------------------------- constants
+
+const VIEW_TITLES = { all: 'All tasks', today: 'Today', upcoming: 'Upcoming', completed: 'Completed' };
+const ALL_TASKS = { type: 'all' };
+const EMPTY_STATES = {
+  all: { title: 'No tasks yet.', text: 'Add your first one above.' },
+  today: { title: 'Nothing due today.', text: null },
+  upcoming: { title: 'Nothing scheduled.', text: 'Give a task a due date and it appears here.' },
+  completed: { title: 'No completed tasks yet.', text: null },
+  list: { title: 'No tasks in this list.', text: null },
+};
+/** Rows shown at first, and added by each `Show more`. */
+const PAGE_SIZE = 200;
+/** How long a toggled task keeps its place, so that a mis-click can be put right. */
+const LINGER_MS = 900;
+/** A save shorter than this never shows `Saving…`. */
+const SAVING_SHOWS_AFTER_MS = 400;
+const NARROW = '(max-width: 899px)';
+const PREFERENCES_KEY = 'todolist:ui';
+
+// ---------------------------------------------------------------- preferences
+
+/** The browser's storage, or nothing where it is missing or forbidden. */
+function safeLocalStorage() {
+  try {
+    return window.localStorage ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const storage = safeLocalStorage();
+
+/**
+ * Conveniences remembered between visits under 'todolist:ui': `{ view }` so far.
+ * @returns {object} `{}` when nothing usable is stored
+ */
+function readPreferences() {
+  try {
+    const value = JSON.parse(storage.getItem(PREFERENCES_KEY));
+    return value !== null && typeof value === 'object' ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Remember some preferences, keeping the ones not named. */
+function writePreferences(patch) {
+  try {
+    storage.setItem(PREFERENCES_KEY, JSON.stringify({ ...readPreferences(), ...patch }));
+  } catch {
+    // Only a convenience: the app works without it.
+  }
+}
+
+// ---------------------------------------------------------------- routing
+
+const LIST_NAME = /^list-([A-Za-z0-9_-]{1,64})$/;
+
+/**
+ * The view a hash name stands for.
+ * @param {unknown} name 'all', 'today', 'upcoming', 'completed' or 'list-<id>'
+ * @returns {import('./views.js').View|null} null for anything else
+ */
+function viewFromName(name) {
+  if (typeof name !== 'string') return null;
+  if (Object.hasOwn(VIEW_TITLES, name)) return { type: name };
+  const list = LIST_NAME.exec(name);
+  return list ? { type: 'list', listId: list[1] } : null;
+}
+
+/**
+ * The hash name of a view.
+ * @returns {string|null} null for a view that has no place in the address
+ */
+function nameOfView(view) {
+  if (Object.hasOwn(VIEW_TITLES, view.type)) return view.type;
+  return view.type === 'list' ? `list-${view.listId}` : null;
+}
+
+const hashName = () => window.location.hash.slice(1);
+
+/** Whether a view is a list that the store knows it does not hold. */
+function listIsGone(view, data) {
+  if (view.type !== 'list' || data.phase !== 'ready') return false;
+  // An answer from the account's cache is not proof that the list was deleted.
+  if (data.mode === 'account' && !data.confirmed) return false;
+  return !data.lists.some((list) => list.id === view.listId);
+}
+
+// ---------------------------------------------------------------- interface state
+
+const store = createStore({ claude: window.claude, storage });
+const main = document.getElementById('main');
+const narrowWindow = window.matchMedia(NARROW);
+
+/** What is on screen apart from the data. Read it anywhere; change it only with set() and show(). */
+const interfaceState = {
+  /** @type {import('./views.js').View} */
+  view: ALL_TASKS,
+  today: todayKey(),
+  /** How many pages of PAGE_SIZE rows the view shows. */
+  pages: 1,
+  /** The window is below 900px: the lists are in the panel that the Lists button opens. */
+  narrow: narrowWindow.matches,
+  listsOpen: false,
+  /** An account save has been running for longer than SAVING_SHOWS_AFTER_MS. */
+  savingSlowly: false,
+};
+
+function set(patch) {
+  Object.assign(interfaceState, patch);
+  invalidate();
+}
+
+/**
+ * Change the view.
+ * @param {import('./views.js').View} view
+ * @param {'push'|'replace'|'keep'} address  whether the hash gets a new step in the history,
+ *   takes the place of the current one, or is left alone
+ * @returns {boolean} false when that view was already showing
+ */
+function show(view, address) {
+  const current = interfaceState.view;
+  const changed = view.type !== current.type || view.listId !== current.listId || view.query !== current.query;
+  if (changed) {
+    interfaceState.view = view;
+    interfaceState.pages = 1;
+    scrollToRestore = null;
+    invalidate();
+  }
+  const name = nameOfView(view);
+  if (name !== null) {
+    if (changed) writePreferences({ view: name });
+    const stale = hashName() !== name;
+    // A replacement puts a wrong address right even when the view is already showing.
+    if (stale && address === 'replace') window.location.replace(`#${name}`);
+    else if (stale && address === 'push' && changed) window.location.hash = name;
+  }
+  return changed;
+}
+
+// ---------------------------------------------------------------- lingering
+
+/**
+ * Tasks whose `done` was just toggled: task id → the task as it was before, with its timer.
+ * While a task is in here the view model places it as if it still had its old `done` (so it
+ * keeps its position in every view) and draws it with the real one. Counts and progress
+ * always use the real state.
+ */
+const held = new Map();
+
+/** Keep a task where it is for LINGER_MS although its `done` is about to change. Pass it as it is before the change. */
+function hold(task) {
+  const timer = setTimeout(() => {
+    held.delete(task.id);
+    invalidate();
+  }, LINGER_MS);
+  held.set(task.id, { before: task, timer, task: null, placed: null });
+  invalidate();
+}
+
+/**
+ * Let a held task go to its real place at once.
+ * @returns {boolean} whether it was being held
+ */
+function release(id) {
+  const entry = held.get(id);
+  if (!entry) return false;
+  clearTimeout(entry.timer);
+  held.delete(id);
+  invalidate();
+  return true;
+}
+
+/**
+ * The tasks as the views should place them: a held task stands in with its old `done`.
+ * @returns {{ placed: readonly object[], real: Map<object, object> }} `real` leads from each stand-in to its task
+ */
+function placedTasks(tasks) {
+  const real = new Map();
+  if (held.size === 0) return { placed: tasks, real };
+  const placed = tasks.map((task) => {
+    const entry = held.get(task.id);
+    if (!entry || entry.before.done === task.done) return task;
+    if (entry.task !== task) {
+      entry.task = task;
+      entry.placed = { ...task, done: entry.before.done, doneAt: entry.before.doneAt };
+    }
+    real.set(entry.placed, task);
+    return entry.placed;
+  });
+  return { placed, real };
+}
+
+// ---------------------------------------------------------------- view model
+
+/**
+ * Everything the interface modules draw, as one plain object. They receive nothing else.
+ * @param {import('./store.js').StoreState} data
+ */
+function buildModel(data) {
+  const { view } = interfaceState;
+  const ready = data.phase === 'ready';
+  const list = view.type === 'list' ? (data.lists.find((item) => item.id === view.listId) ?? null) : null;
+  return {
+    nav: navModel(data, ready),
+    header: headerModel(data, ready, list),
+    banners: [],
+    composer: {},
+    list: listModel(data, !ready || (view.type === 'list' && list === null)),
+  };
+}
+
+function statusOf(data, savingSlowly) {
+  if (data.mode === 'account') {
+    return savingSlowly ? { kind: 'saving', text: 'Saving…' } : { kind: 'account', text: 'Saved to your account' };
+  }
+  if (data.mode === 'browser') {
+    return data.problem === 'unreachable' || data.problem === 'view-only'
+      ? { kind: 'browser-only', text: 'Saved in this browser only' }
+      : { kind: 'browser', text: 'Saved in this browser' };
+  }
+  return data.mode === 'memory' ? { kind: 'memory', text: 'Not saved' } : { kind: null, text: '' };
+}
+
+function navModel(data, ready) {
+  const { view, today, narrow, listsOpen, savingSlowly } = interfaceState;
+  const counts = countOpen(data.tasks, today);
+  // Before the tasks are known a count would be a wrong number, so there is none.
+  const shown = (count) => (ready ? String(count) : '');
+  return {
+    views: Object.keys(VIEW_TITLES).map((key) => ({
+      key,
+      count: key === 'completed' ? '' : shown(counts[key]),
+      current: view.type === key,
+    })),
+    lists: data.lists.map((list) => ({
+      id: list.id,
+      name: list.name,
+      color: list.color,
+      count: shown(counts.lists[list.id] ?? 0),
+      current: view.type === 'list' && view.listId === list.id,
+    })),
+    status: statusOf(data, savingSlowly),
+    narrow,
+    listsOpen,
+  };
+}
+
+function headerModel(data, ready, list) {
+  const { view, today } = interfaceState;
+  const title = view.type === 'list' ? (list?.name ?? '') : VIEW_TITLES[view.type];
+  if (view.type === 'completed') {
+    const count = data.tasks.filter((task) => task.done).length;
+    return { title, date: null, progress: null, completed: ready ? `${count} completed` : '' };
+  }
+  const { done, total } = progressToday(data.tasks, today);
+  let text = '';
+  if (ready) text = total === 0 ? 'Nothing due today' : `${done} of ${total} done today`;
+  return { title, date: { key: today, text: formatLong(today) }, progress: { done, total, text }, completed: null };
+}
+
+/** The sections of a view: Overdue and Today, one per day in Upcoming, otherwise one without a heading. */
+function sectionsOf(view, tasks, today) {
+  if (view.type === 'today') {
+    // `Overdue` shows only when it holds something; `Today` stays, so that a view of nothing
+    // but overdue tasks still says that today itself is clear.
+    const overdue = tasks.filter((task) => task.due < today);
+    const dueToday = { key: 'today', name: 'Today', date: formatLong(today), tasks: tasks.filter((task) => task.due === today) };
+    return overdue.length > 0 ? [{ key: 'overdue', name: 'Overdue', date: '', tasks: overdue }, dueToday] : [dueToday];
+  }
+  if (view.type === 'upcoming') {
+    return groupByDue(tasks).map((day) => ({
+      key: day.key,
+      name: formatDue(day.key, today).label,
+      date: formatLong(day.key, 'en-US', today),
+      tasks: day.tasks,
+    }));
+  }
+  return [{ key: 'tasks', name: null, date: '', tasks }];
+}
+
+/** One row as the task list draws it. */
+function rowOf(task, lingering, { view, today, listsById }) {
+  const list = listsById.get(task.listId);
+  const inOwnList = view.type === 'list' && view.listId === task.listId;
+  let due = null;
+  if (view.type === 'completed' && task.done) {
+    // The day it was completed stands where the due date would; it is never drawn as overdue.
+    const key = toKey(new Date(task.doneAt));
+    if (key !== '') due = { key, label: formatDue(key, today).label, tone: 'later' };
+  } else if (task.due !== null) {
+    due = { key: task.due, ...formatDue(task.due, today) };
+  }
+  return {
+    id: task.id,
+    title: task.title,
+    done: task.done,
+    lingering,
+    notes: task.notes !== '',
+    priority: task.priority,
+    priorityLabel: task.priority > 0 ? (PRIORITIES.find((priority) => priority.value === task.priority)?.label ?? '') : '',
+    list: list && !inOwnList ? { name: list.name, color: list.color } : null,
+    due,
+  };
+}
+
+/**
+ * Rows already built, by task object. The store keeps an unchanged task's identity, so an
+ * unchanged task gets the very same row again and the task list skips it. A row also
+ * depends on the day, the lists and the view, so a change to any of those starts afresh.
+ */
+let rowCache = { today: '', lists: null, view: '', listsById: new Map(), plain: new WeakMap(), lingering: new WeakMap() };
+
+function rowMaker(data, view, today) {
+  const key = nameOfView(view) ?? view.type;
+  if (rowCache.today !== today || rowCache.lists !== data.lists || rowCache.view !== key) {
+    const listsById = new Map(data.lists.map((list) => [list.id, list]));
+    rowCache = { today, lists: data.lists, view: key, listsById, plain: new WeakMap(), lingering: new WeakMap() };
+  }
+  const { listsById, plain, lingering } = rowCache;
+  return (task, isLingering) => {
+    const rows = isLingering ? lingering : plain;
+    let row = rows.get(task);
+    if (!row) {
+      row = rowOf(task, isLingering, { view, today, listsById });
+      rows.set(task, row);
+    }
+    return row;
+  };
+}
+
+function listModel(data, loading) {
+  const { view, today, pages } = interfaceState;
+  const key = nameOfView(view) ?? view.type;
+  if (loading) return { key, loading, sections: [], empty: null, more: false, total: 0, shown: 0 };
+
+  const { placed, real } = placedTasks(data.tasks);
+  // My order everywhere, until the sort menu exists.
+  const tasks = tasksForView(placed, view, { today, sort: 'manual', lists: data.lists });
+  const makeRow = rowMaker(data, view, today);
+  const toRow = (task) => (real.has(task) ? makeRow(real.get(task), true) : makeRow(task, false));
+
+  const limit = pages * PAGE_SIZE;
+  let room = limit;
+  const sections = [];
+  // An empty view has no headings either: the empty state stands alone.
+  for (const section of tasks.length === 0 ? [] : sectionsOf(view, tasks, today)) {
+    if (room <= 0) break;
+    const rows = section.tasks.slice(0, room).map(toRow);
+    room -= rows.length;
+    sections.push({ key: section.key, name: section.name, date: section.date, rows });
+  }
+  return {
+    key,
+    loading,
+    sections,
+    empty: tasks.length === 0 ? EMPTY_STATES[view.type] : null,
+    more: tasks.length > limit,
+    /** How many tasks the view holds, and how many of them are drawn. */
+    total: tasks.length,
+    shown: Math.min(tasks.length, limit),
+  };
+}
+
+// ---------------------------------------------------------------- render loop
+
+const modules = {};
+let frame = 0;
+let drawnList = null;
+/** A scroll position from before a reload, waiting for the rows it belongs to. */
+let scrollToRestore = null;
+
+/** Ask for a render. However many changes arrive, the page is drawn once per animation frame. */
+function invalidate() {
+  if (frame === 0) frame = requestAnimationFrame(render);
+}
+
+/** Render now. For actions that must give focus to something that is about to be drawn. */
+function flush() {
+  cancelAnimationFrame(frame);
+  render();
+}
+
+function render() {
+  frame = 0;
+  const model = buildModel(store.getState());
+
+  // While the lists panel is open on a small screen, everything outside the navigation is out of reach.
+  for (const element of outsideNavigation) {
+    if (element.inert !== model.nav.listsOpen) element.inert = model.nav.listsOpen;
+  }
+  modules.nav.render(model.nav);
+  modules.header.render(model.header);
+  modules.tasklist.render(model.list);
+
+  if (scrollToRestore !== null && !model.list.loading) {
+    main.scrollTop = scrollToRestore;
+    scrollToRestore = null;
+  } else if (drawnList !== null && drawnList !== model.list.key) {
+    main.scrollTop = 0;
+  }
+  drawnList = model.list.key;
+}
+
+// ---------------------------------------------------------------- surroundings
+
+/** Keep `today` right: at local midnight, and when a page that slept through it is looked at again. */
+function watchTheDay() {
+  let timer = 0;
+  const check = () => {
+    const today = todayKey();
+    if (today !== interfaceState.today) set({ today });
+    clearTimeout(timer);
+    timer = setTimeout(check, msUntilNextDay());
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') check();
+  });
+  check();
+}
+
+/** Follow the window's width, so that widening it puts the lists back in the sidebar. */
+function watchTheWidth() {
+  narrowWindow.addEventListener('change', () => {
+    // Narrowing shuts the lists away in the closed panel; focus must not be shut in with them.
+    const focusWasInPanel = modules.nav.panelHasFocus();
+    set({ narrow: narrowWindow.matches, listsOpen: false });
+    flush();
+    if (focusWasInPanel && narrowWindow.matches) modules.nav.focusListsButton();
+  });
+}
+
+let savingTimer = 0;
+
+/** `Saving…` shows only once an account save has been running for a while, so that quick saves do not flicker. */
+function watchSaving(data) {
+  const saving = data.mode === 'account' && data.saving;
+  if (!saving) {
+    clearTimeout(savingTimer);
+    savingTimer = 0;
+    if (interfaceState.savingSlowly) set({ savingSlowly: false });
+  } else if (savingTimer === 0 && !interfaceState.savingSlowly) {
+    savingTimer = setTimeout(() => {
+      savingTimer = 0;
+      set({ savingSlowly: true });
+    }, SAVING_SHOWS_AFTER_MS);
+  }
+}
+
+// ---------------------------------------------------------------- reload
+
+/**
+ * What the person is in the middle of, as plain JSON. The host keeps it across the reload
+ * that publishing a new version causes, and hands it to restoreInterface(). Add what a
+ * reload should keep to both functions.
+ */
+function interfaceSnapshot() {
+  return {
+    view: nameOfView(interfaceState.view),
+    scroll: main.scrollTop,
+    pages: interfaceState.pages,
+  };
+}
+
+/**
+ * Set the interface up at start: from a snapshot when there is one, otherwise from the
+ * address, otherwise from the last visit.
+ * @param {object} snapshot  what interfaceSnapshot() returned before the reload, or `{}`
+ */
+function restoreInterface(snapshot) {
+  const hash = hashName();
+  const fromAddress = hash === '' ? viewFromName(readPreferences().view) : viewFromName(hash);
+  const view = viewFromName(snapshot.view) ?? fromAddress ?? ALL_TASKS;
+  interfaceState.view = view;
+  if (Number.isInteger(snapshot.pages) && snapshot.pages > 1) interfaceState.pages = snapshot.pages;
+  if (Number.isFinite(snapshot.scroll) && snapshot.scroll > 0) scrollToRestore = snapshot.scroll;
+
+  // Make the address name the view, so that the back button has somewhere true to return to.
+  // No hash at all is left alone for All tasks, and a hash this app does not know is never
+  // touched: it may be the host's.
+  const name = nameOfView(view);
+  const ours = hash === '' ? name !== 'all' : viewFromName(hash) !== null;
+  if (ours && hash !== name) window.location.replace(`#${name}`);
+}
+
+// ---------------------------------------------------------------- boot
+
+const outsideNavigation = [document.getElementById('skip'), main, slot(document, 'toasts'), slot(document, 'layer')];
+
+const app = {
+  get state() {
+    return interfaceState;
+  },
+  set,
+  show,
+  model: () => buildModel(store.getState()),
+  hold,
+  release,
+  flush,
+  focusMain: () => main.focus(),
+};
+const actions = createActions({ store, app, ui: modules });
+
+modules.toast = createToast(slot(document, 'toasts'), slot(document, 'announcer'), () => actions.focusAddTask());
+modules.nav = createNav(document.getElementById('nav'), actions);
+modules.header = createHeader(main);
+modules.tasklist = createTaskList(main, actions);
+
+function onStoreChange(data) {
+  // Styles and tests rely on these two, so they follow the store at once, not a frame later.
+  document.body.dataset.phase = data.phase;
+  if (data.mode === null) delete document.body.dataset.mode;
+  else document.body.dataset.mode = data.mode;
+
+  watchSaving(data);
+  if (listIsGone(interfaceState.view, data)) actions.navigate(ALL_TASKS, { hash: 'replace' });
+  invalidate();
+}
+
+function onHashChange() {
+  const view = viewFromName(hashName()) ?? ALL_TASKS;
+  if (listIsGone(view, store.getState())) actions.navigate(ALL_TASKS, { hash: 'replace' });
+  else actions.navigate(view, { hash: 'keep' });
+}
+
+function onKeydown(event) {
+  const undo = event.key?.toLowerCase() === 'z' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+  if (!undo || event.defaultPrevented || isTextField(event.target)) return;
+  event.preventDefault();
+  actions.undo();
+}
+
+/**
+ * @param {object} snapshot  what the page was in the middle of before a reload, or `{}`
+ */
+function start(snapshot) {
+  restoreInterface(snapshot !== null && typeof snapshot === 'object' ? snapshot : {});
+
+  store.subscribe(onStoreChange);
+  window.addEventListener('storage', (event) => store.handleStorageEvent(event));
+  window.addEventListener('pagehide', () => {
+    store.flush();
+  });
+  window.addEventListener('hashchange', onHashChange);
+  document.addEventListener('keydown', onKeydown);
+  document.getElementById('skip').addEventListener('click', () => actions.focusAddTask());
+  watchTheDay();
+  watchTheWidth();
+
+  store.start();
+  flush();
+}
+
+hideWhatIsNotWired();
+
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => interfaceSnapshot());
+if (hot?.ready) hot.ready(start);
+else start(hot?.data ?? {});

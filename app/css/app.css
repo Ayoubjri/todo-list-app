@@ -1281,6 +1281,8 @@
   }
   @media (max-width: 899px) {
     .nav__views .nav__item[aria-current="page"]::after, .nav__more[data-current]::after { inset: 0 0 auto 0; width: auto; height: 2px; }
+    /* The open panel and its scrim lie over the toast, which is out of reach until the panel closes */
+    .nav[data-lists-open] { z-index: 35; }
     .nav[data-lists-open] .nav__scrim { opacity: 1; visibility: visible; transition-delay: 0s; }
     .nav[data-lists-open] .nav__panel { opacity: 1; visibility: visible; translate: 0 0; transition-delay: 0s; }
   }

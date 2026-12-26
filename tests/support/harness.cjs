@@ -14,7 +14,9 @@
 //     ...
 //     await app.close();     // throws if the page logged an error or warning
 //   });
+const assert = require('node:assert/strict');
 const path = require('node:path');
+const { isDeepStrictEqual } = require('node:util');
 const { chromium } = require('playwright');
 
 const PROJECT_ROOT = path.join(__dirname, '..', '..');
@@ -45,6 +47,49 @@ async function teardown() {
 /** An empty saved state: a person who has used the app before and has no tasks. */
 function emptySaved() {
   return { schema: 1, onboarded: true, tasks: {}, lists: {} };
+}
+
+/**
+ * A saved browser state holding these tasks and lists, for `openApp({ saved })`. Each is
+ * `{ [id]: fields }`; whatever a task or list leaves out gets the defaults of normalizeTask
+ * and normalizeList, so `{ a: { title: 'Buy milk' } }` is enough.
+ * @param {{ [id: string]: object }} [tasks]
+ * @param {{ [id: string]: object }} [lists]
+ */
+function savedWith(tasks = {}, lists = {}) {
+  return { schema: 1, onboarded: true, tasks, lists };
+}
+
+/**
+ * The same content as documents in the account store, for `openApp({ host: { docs } })`.
+ * @param {{ [id: string]: object }} [tasks]
+ * @param {{ [id: string]: object }} [lists]
+ * @param {string} [uid]  the viewer the documents belong to; the stand-in's default viewer
+ * @returns {{ [path: string]: object }}
+ */
+function hostDocs(tasks = {}, lists = {}, uid = 'u_test') {
+  const root = `data/users/${uid}/todo`;
+  const docs = { [root]: { schema: 1, onboarded: true } };
+  for (const [id, body] of Object.entries(tasks)) docs[`${root}/tasks/${id}`] = body;
+  for (const [id, body] of Object.entries(lists)) docs[`${root}/lists/${id}`] = body;
+  return docs;
+}
+
+/**
+ * Wait until `read()` gives `expected` (compared deeply), then assert it, so that a value that
+ * never arrives fails with the difference shown. For what no locator can wait for.
+ * @param {() => unknown} read  may be async; called again and again
+ * @param {unknown} expected
+ * @param {{ timeout?: number, message?: string }} [options]  timeout in real milliseconds, default 3000
+ */
+async function eventually(read, expected, { timeout = 3000, message } = {}) {
+  const deadline = Date.now() + timeout;
+  let actual = await read();
+  while (!isDeepStrictEqual(actual, expected) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    actual = await read();
+  }
+  assert.deepStrictEqual(actual, expected, message);
 }
 
 /**
@@ -172,4 +217,4 @@ async function openApp(options = {}) {
   };
 }
 
-module.exports = { setup, teardown, openApp, emptySaved, NOW, TODAY, STORAGE_KEY, APP_PATH };
+module.exports = { setup, teardown, openApp, emptySaved, savedWith, hostDocs, eventually, NOW, TODAY, STORAGE_KEY, APP_PATH };
