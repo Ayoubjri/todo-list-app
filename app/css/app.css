@@ -1311,13 +1311,15 @@
 
   .composer:focus-within > .composer__more,
   .composer[data-open] > .composer__more,
+  .composer[data-pressed] > .composer__more,
   .composer__input:not(:placeholder-shown) ~ .composer__more { display: flex; }
   .composer__input:not(:placeholder-shown) ~ .composer__hint { display: none; }
   @media (pointer: fine) {
     .composer__input:not(:placeholder-shown) ~ .composer__more .composer__enter { display: block; }
   }
   .composer:has(.composer__input:disabled) { background: var(--sheet); }
-  .composer:has(.composer__input:disabled) > .composer__hint { display: none; }
+  .composer:has(.composer__input:disabled) > .composer__hint,
+  .composer:has(.composer__input:disabled) .composer__enter { display: none; }
   .composer__input:disabled, .composer__input:disabled ~ .composer__mark { color: var(--ink-3); cursor: default; }
 
   .chip[data-kind="due"] > .chip__mark[data-for="due"],
@@ -1331,6 +1333,8 @@
 
   .check:checked { border-color: var(--mark); background: var(--mark); }
   .check:checked::before { clip-path: inset(0); }
+  .check:disabled { cursor: default; }
+  .check:disabled:not(:checked) { background: var(--sheet); }
 
   /* ---------- Task rows ---------- */
 
@@ -1416,7 +1420,7 @@
     .btn[data-variant="outline"]:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--ink); }
     .btn[data-variant="text"]:hover, .toast__action:hover { text-decoration: underline; }
     .task:hover:not([data-open]) { background: var(--hover); }
-    .check:hover { border-color: var(--ink-2); }
+    .check:hover:not(:disabled) { border-color: var(--ink-2); }
     .check:checked:hover { border-color: var(--mark); }
     .chip__remove:hover { color: var(--ink); }
     .picker:hover { border-color: var(--ink-2); }

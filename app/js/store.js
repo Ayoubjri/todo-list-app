@@ -882,7 +882,9 @@ export function createStore(options = {}) {
       }
       if ('done' in given && given.done !== task.done) {
         changes.done = given.done;
-        changes.doneAt = given.done ? now() : null;
+        // An undo of un-completing gives the completion time back; anything else completes now.
+        const givenAt = patch?.doneAt;
+        changes.doneAt = given.done ? (Number.isFinite(givenAt) ? givenAt : now()) : null;
       }
       if (Object.keys(changes).length === 0) return;
       if (task.sample === true && CONTENT_FIELDS.some((key) => key in changes)) changes.sample = false;

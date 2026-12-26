@@ -3,8 +3,8 @@
  * a view, derives one plain view model per render and hands each interface module its part.
  *
  *   store (data) ─┐
- *                 ├─► buildModel() ─► nav.render(model.nav), header.render(model.header), tasklist.render(model.list)
- *   interfaceState┘
+ *                 ├─► buildModel() ─► nav.render(model.nav), header.render(model.header), banners.render(model.banners),
+ *   interfaceState┘                     composer.render(model.composer), tasklist.render(model.list)
  *        ▲
  *        └── actions.js changes both, called by the interface modules' event handlers
  *
@@ -17,9 +17,10 @@
  *   Routing           hash names and views
  *   Interface state   what is on screen, apart from the data
  *   Lingering         a toggled task keeps its place for 900 ms
+ *   The draft         what the add-task field would add
  *   View model        buildModel() and one function per region
  *   Render loop       invalidate(), render(), flush()
- *   Surroundings      the day, the window's width, how long a save has been running
+ *   Surroundings      the day, the window's width, how long a save has been running, what is wrong with saving
  *   Reload            interfaceSnapshot() and restoreInterface()
  *   Boot              wiring, in the order the page needs it
  *
@@ -28,23 +29,27 @@
  *     from an action. If it should outlive a reload, add it to interfaceSnapshot() and
  *     restoreInterface(); if it should outlive the visit, to the preferences.
  *   - Something new on screen: a field in the view model, filled by the function for its
- *     region (navModel, headerModel, listModel) from the store's state and the interface
- *     state, and drawn by that region's module. `banners` and `composer` are there, empty,
- *     for the modules that will draw them.
+ *     region (navModel, headerModel, bannersModel, composerModel, listModel) from the
+ *     store's state and the interface state, and drawn by that region's module. listModel
+ *     is recomputed only when one of the things named in `listInputs` changed; a new thing
+ *     it reads belongs in that list.
  *   - A new region: a factory in ui/ with `render(part)`, created in the Boot section, added
  *     to `modules` (so that actions can reach its focus helpers) and called in render().
  *   - A command: in actions.js, never here.
  */
 import { createActions } from './actions.js';
-import { formatDue, formatLong, msUntilNextDay, toKey, todayKey } from './dates.js';
+import { addDays, formatDue, formatLong, msUntilNextDay, toKey, todayKey } from './dates.js';
 import { PRIORITIES } from './model.js';
+import { parseQuickAdd } from './quickadd.js';
 import { createStore } from './store.js';
+import { createBanners } from './ui/banners.js';
+import { createComposer } from './ui/composer.js';
 import { isTextField, slot } from './ui/dom.js';
 import { createHeader } from './ui/header.js';
 import { createNav } from './ui/nav.js';
 import { createTaskList } from './ui/tasklist.js';
 import { createToast } from './ui/toast.js';
-import { countOpen, groupByDue, progressToday, tasksForView } from './views.js';
+import { countOpen, groupByDue, orderAtTop, progressToday, tasksForView } from './views.js';
 
 // ---------------------------------------------------------------- NOT_WIRED_YET
 
@@ -57,7 +62,9 @@ import { countOpen, groupByDue, progressToday, tasksForView } from './views.js';
  * which nothing sets yet.
  */
 const NOT_WIRED_YET = [
-  '#composer', // the add-task field
+  '#pick-due', // the add-task field's three pick buttons
+  '#pick-priority',
+  '#pick-list',
   '[data-form="search"]', // search
   '[data-slot="new-list"]', // creating a list
   '[data-action="list-options"]', // a list's options menu (the button is in tpl-nav-list)
@@ -91,6 +98,20 @@ const PAGE_SIZE = 200;
 const LINGER_MS = 900;
 /** A save shorter than this never shows `Saving…`. */
 const SAVING_SHOWS_AFTER_MS = 400;
+/** What a draft may set aside: the kinds of chip, in the order they are shown. */
+const DRAFT_KINDS = ['due', 'priority', 'list'];
+/** The due date a new task starts with in these views, in days from today. */
+const DUE_IN_VIEW = { today: 0, upcoming: 1 };
+/** The longest text the add-task field takes (its `maxlength`). */
+const DRAFT_MAX = 600;
+const PROBLEM_WORDS = {
+  slow: 'Still loading your tasks. What you see may be out of date.',
+  unreachable: 'Your account storage could not be reached, so tasks are being saved in this browser only.',
+  'view-only': 'You have view-only access to this page, so your tasks are saved in this browser only.',
+  full: 'Storage is full. Delete completed tasks to make room.',
+  lost: 'The connection to your saved tasks was lost. Reload the page to keep working.',
+  blocked: 'This browser is blocking storage, so tasks will be gone when you close this page.',
+};
 const NARROW = '(max-width: 899px)';
 const PREFERENCES_KEY = 'todolist:ui';
 
@@ -177,6 +198,12 @@ const interfaceState = {
   today: todayKey(),
   /** How many pages of PAGE_SIZE rows the view shows. */
   pages: 1,
+  /**
+   * The add-task field: its text, and the kinds of chip the person removed. The chips are not
+   * kept: they are worked out from this, the view and the lists (readDraft).
+   * @type {{ text: string, ignore: readonly ('due'|'priority'|'list')[] }}
+   */
+  draft: { text: '', ignore: [] },
   /** The window is below 900px: the lists are in the panel that the Lists button opens. */
   narrow: narrowWindow.matches,
   listsOpen: false,
@@ -225,14 +252,18 @@ function show(view, address) {
  * always use the real state.
  */
 const held = new Map();
+/** Counts every change to `held`, for listModel to tell that the rows may stand elsewhere. */
+let heldVersion = 0;
 
 /** Keep a task where it is for LINGER_MS although its `done` is about to change. Pass it as it is before the change. */
 function hold(task) {
   const timer = setTimeout(() => {
     held.delete(task.id);
+    heldVersion += 1;
     invalidate();
   }, LINGER_MS);
   held.set(task.id, { before: task, timer, task: null, placed: null });
+  heldVersion += 1;
   invalidate();
 }
 
@@ -245,6 +276,7 @@ function release(id) {
   if (!entry) return false;
   clearTimeout(entry.timer);
   held.delete(id);
+  heldVersion += 1;
   invalidate();
   return true;
 }
@@ -269,6 +301,39 @@ function placedTasks(tasks) {
   return { placed, real };
 }
 
+/**
+ * The order that puts a new task above every row that reads as open: the open tasks, and a
+ * task just completed that still lingers among them.
+ * @returns {number}
+ */
+function orderAtTopOfOpen() {
+  return orderAtTop(store.getState().tasks.filter((task) => !task.done || held.get(task.id)?.before.done === false));
+}
+
+// ---------------------------------------------------------------- the draft
+
+/**
+ * What the add-task field would add now: the shorthand in its text, then what the view gives
+ * a new task (due today in Today, tomorrow in Upcoming, the list in a list view) for whatever
+ * was not typed. A kind of chip the person removed gets neither.
+ * @param {import('./store.js').StoreState} data
+ * @returns {{ title: string, due: string|null, priority: 1|2|3|null,
+ *   list: { id: string|null, name: string, isNew: boolean }|null }}
+ */
+function readDraft(data) {
+  const { draft, view, today } = interfaceState;
+  const typed = parseQuickAdd(draft.text, { today, lists: data.lists, ignore: draft.ignore });
+  let { due, list } = typed;
+  if (due === null && !draft.ignore.includes('due') && Object.hasOwn(DUE_IN_VIEW, view.type)) {
+    due = addDays(today, DUE_IN_VIEW[view.type]);
+  }
+  if (list === null && !draft.ignore.includes('list') && view.type === 'list') {
+    const own = data.lists.find((item) => item.id === view.listId);
+    if (own) list = { id: own.id, name: own.name, isNew: false };
+  }
+  return { title: typed.title, due, priority: typed.priority, list };
+}
+
 // ---------------------------------------------------------------- view model
 
 /**
@@ -282,8 +347,8 @@ function buildModel(data) {
   return {
     nav: navModel(data, ready),
     header: headerModel(data, ready, list),
-    banners: [],
-    composer: {},
+    banners: bannersModel(data),
+    composer: composerModel(data, ready),
     list: listModel(data, !ready || (view.type === 'list' && list === null)),
   };
 }
@@ -337,6 +402,59 @@ function headerModel(data, ready, list) {
   return { title, date: { key: today, text: formatLong(today) }, progress: { done, total, text }, completed: null };
 }
 
+/** The banners that apply, in the order they stack. While the store accepts no changes, the buttons that would make one are disabled. */
+function bannersModel(data) {
+  const banners = [];
+  const locked = data.problem === 'lost';
+  if (data.tasks.some((task) => task.sample === true)) {
+    banners.push({
+      key: 'samples',
+      text: 'These starter tasks show how things work.',
+      actions: [{ command: 'remove-samples', label: 'Remove starter tasks', disabled: locked }],
+    });
+  }
+  if (data.leftovers > 0) {
+    const saved = data.leftovers === 1 ? '1 task was saved' : `${data.leftovers} tasks were saved`;
+    banners.push({
+      key: 'leftovers',
+      text: `${saved} in this browser while your account could not be reached.`,
+      actions: [
+        { command: 'import-leftovers', label: 'Add them to my list', disabled: locked },
+        { command: 'discard-leftovers', label: 'Discard', disabled: locked },
+      ],
+    });
+  }
+  if (data.problem !== null) {
+    banners.push({
+      key: data.problem,
+      text: PROBLEM_WORDS[data.problem],
+      actions: data.problem === 'full' ? [{ command: 'show-completed', label: 'Go to completed tasks', disabled: false }] : [],
+    });
+  }
+  return banners;
+}
+
+function composerModel(data, ready) {
+  const { view, draft, today } = interfaceState;
+  const usable = ready && data.problem !== 'lost';
+  const { title, due, priority, list } = readDraft(data);
+  const chips = [];
+  if (due !== null) chips.push({ kind: 'due', label: formatDue(due, today).label });
+  if (priority !== null) chips.push({ kind: 'priority', label: PRIORITIES.find((item) => item.value === priority).label, priority });
+  if (list !== null) {
+    const color = list.isNew ? 'none' : data.lists.find((item) => item.id === list.id)?.color;
+    chips.push({ kind: 'list', label: list.isNew ? `New list “${list.name}”` : list.name, color });
+  }
+  return {
+    hidden: view.type === 'completed' || view.type === 'search',
+    disabled: !usable,
+    placeholder: ready ? 'Add a task' : 'Loading your tasks…',
+    text: draft.text,
+    chips,
+    canAdd: usable && title !== '',
+  };
+}
+
 /** The sections of a view: Overdue and Today, one per day in Upcoming, otherwise one without a heading. */
 function sectionsOf(view, tasks, today) {
   if (view.type === 'today') {
@@ -366,7 +484,8 @@ function rowOf(task, lingering, { view, today, listsById }) {
     // The day it was completed stands where the due date would; it is never drawn as overdue.
     const key = toKey(new Date(task.doneAt));
     if (key !== '') due = { key, label: formatDue(key, today).label, tone: 'later' };
-  } else if (task.due !== null) {
+  } else if (task.due !== null && !(view.type === 'upcoming' || (view.type === 'today' && task.due === today))) {
+    // Under a heading that names the day (every day of Upcoming, `Today` in Today) a row does not say it again.
     due = { key: task.due, ...formatDue(task.due, today) };
   }
   return {
@@ -407,10 +526,31 @@ function rowMaker(data, view, today) {
   };
 }
 
+/** What the last list model was made from, and the model: see listModel. */
+let listInputs = [];
+let listMade = null;
+
+/**
+ * The task list's part of the model. It is the costly part (every task is placed and sorted),
+ * so it is made again only when something it is made from changed: typing in the add-task
+ * field, a save that finishes or a count that moves hand the task list the same object, and
+ * the task list then does nothing.
+ */
 function listModel(data, loading) {
   const { view, today, pages } = interfaceState;
+  const locked = data.problem === 'lost';
+  const inputs = [data.tasks, data.lists, loading, locked, view, today, pages, heldVersion];
+  if (listMade === null || inputs.some((input, index) => input !== listInputs[index])) {
+    listInputs = inputs;
+    listMade = makeListModel(data, loading, locked);
+  }
+  return listMade;
+}
+
+function makeListModel(data, loading, locked) {
+  const { view, today, pages } = interfaceState;
   const key = nameOfView(view) ?? view.type;
-  if (loading) return { key, loading, sections: [], empty: null, more: false, total: 0, shown: 0 };
+  if (loading) return { key, loading, locked, sections: [], empty: null, more: false, total: 0, shown: 0 };
 
   const { placed, real } = placedTasks(data.tasks);
   // My order everywhere, until the sort menu exists.
@@ -431,6 +571,7 @@ function listModel(data, loading) {
   return {
     key,
     loading,
+    locked,
     sections,
     empty: tasks.length === 0 ? EMPTY_STATES[view.type] : null,
     more: tasks.length > limit,
@@ -469,6 +610,8 @@ function render() {
   }
   modules.nav.render(model.nav);
   modules.header.render(model.header);
+  modules.banners.render(model.banners);
+  modules.composer.render(model.composer);
   modules.tasklist.render(model.list);
 
   if (scrollToRestore !== null && !model.list.loading) {
@@ -525,6 +668,15 @@ function watchSaving(data) {
   }
 }
 
+let problemSaid = null;
+
+/** A banner about saving appears without being asked for, so screen readers are told what it says. */
+function watchProblem(data) {
+  if (data.problem === problemSaid) return;
+  problemSaid = data.problem;
+  if (data.problem !== null) modules.toast.announce(PROBLEM_WORDS[data.problem]);
+}
+
 // ---------------------------------------------------------------- reload
 
 /**
@@ -537,6 +689,7 @@ function interfaceSnapshot() {
     view: nameOfView(interfaceState.view),
     scroll: main.scrollTop,
     pages: interfaceState.pages,
+    draft: { text: interfaceState.draft.text, ignore: [...interfaceState.draft.ignore] },
   };
 }
 
@@ -552,6 +705,11 @@ function restoreInterface(snapshot) {
   interfaceState.view = view;
   if (Number.isInteger(snapshot.pages) && snapshot.pages > 1) interfaceState.pages = snapshot.pages;
   if (Number.isFinite(snapshot.scroll) && snapshot.scroll > 0) scrollToRestore = snapshot.scroll;
+  const draft = snapshot.draft;
+  if (draft !== null && typeof draft === 'object' && typeof draft.text === 'string') {
+    const ignore = Array.isArray(draft.ignore) ? DRAFT_KINDS.filter((kind) => draft.ignore.includes(kind)) : [];
+    interfaceState.draft = { text: draft.text.slice(0, DRAFT_MAX), ignore };
+  }
 
   // Make the address name the view, so that the back button has somewhere true to return to.
   // No hash at all is left alone for All tasks, and a hash this app does not know is never
@@ -574,6 +732,8 @@ const app = {
   model: () => buildModel(store.getState()),
   hold,
   release,
+  draft: () => readDraft(store.getState()),
+  orderAtTop: orderAtTopOfOpen,
   flush,
   focusMain: () => main.focus(),
 };
@@ -582,6 +742,8 @@ const actions = createActions({ store, app, ui: modules });
 modules.toast = createToast(slot(document, 'toasts'), slot(document, 'announcer'), () => actions.focusAddTask());
 modules.nav = createNav(document.getElementById('nav'), actions);
 modules.header = createHeader(main);
+modules.banners = createBanners(slot(main, 'banners'), actions);
+modules.composer = createComposer(document.getElementById('composer'), actions);
 modules.tasklist = createTaskList(main, actions);
 
 function onStoreChange(data) {
@@ -591,6 +753,7 @@ function onStoreChange(data) {
   else document.body.dataset.mode = data.mode;
 
   watchSaving(data);
+  watchProblem(data);
   if (listIsGone(interfaceState.view, data)) actions.navigate(ALL_TASKS, { hash: 'replace' });
   invalidate();
 }
@@ -615,6 +778,7 @@ function start(snapshot) {
   restoreInterface(snapshot !== null && typeof snapshot === 'object' ? snapshot : {});
 
   store.subscribe(onStoreChange);
+  store.onError((error) => actions.saveFailed(error));
   window.addEventListener('storage', (event) => store.handleStorageEvent(event));
   window.addEventListener('pagehide', () => {
     store.flush();

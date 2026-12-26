@@ -244,7 +244,7 @@ test('a row shows its checkbox, title button, due date, priority, list and notes
   await app.close();
 });
 
-test('Today shows Overdue and Today sections, and Upcoming groups by day under headings that carry the full date', async () => {
+test('Today shows Overdue and Today sections, Upcoming groups by day under headings that carry the full date, and a row does not repeat its heading', async () => {
   const app = await openApp({ saved: sample(), hash: '#today' });
   const { page } = app;
   await heading(page, 'Today').waitFor();
@@ -252,7 +252,7 @@ test('Today shows Overdue and Today sections, and Upcoming groups by day under h
     'Overdue',
     'Send invoice Has notes Work High priority Overdue Tue, Mar 10',
     'Today Thursday, March 12',
-    'Call dentist Low priority Today',
+    'Call dentist Low priority',
   ]);
 
   // With nothing left for today the Today heading stays, over nothing; Overdue would go if it were empty.
@@ -267,7 +267,8 @@ test('Today shows Overdue and Today sections, and Upcoming groups by day under h
   await page.clock.fastForward(900);
   await eventually(() => lines(page), []);
   await page.getByText('Nothing due today.').waitFor();
-  await page.keyboard.press('Control+z');
+  // Focus went to the add-task field with the last row, where Ctrl+Z belongs to the field: the toast's button it is.
+  await page.getByRole('button', { name: 'Undo' }).click();
   await eventually(() => lines(page), [
     'Overdue',
     'Send invoice Has notes Work High priority Overdue Tue, Mar 10',
@@ -278,13 +279,19 @@ test('Today shows Overdue and Today sections, and Upcoming groups by day under h
   await heading(page, 'Upcoming').waitFor();
   assert.deepEqual(await lines(page), [
     'Tomorrow Friday, March 13',
-    'Plan trip Home Tomorrow',
+    'Plan trip Home',
     'Monday Monday, March 16',
-    'Renew passport Medium priority Monday',
+    'Renew passport Medium priority',
     'Apr 20 Monday, April 20',
-    'File taxes Apr 20',
+    'File taxes',
   ]);
   assert.equal(await page.getByRole('heading', { level: 2 }).count(), 3, 'sections are headings');
+  assert.equal(await page.locator('#tasks [data-slot="due"]:not([hidden])').count(), 0, 'no row of Upcoming shows a due date');
+
+  // The same rows say their day wherever no heading says it for them.
+  await page.getByRole('link', { name: /^All tasks/ }).click();
+  await heading(page, 'All tasks').waitFor();
+  assert.deepEqual((await lines(page)).slice(-3), ['Plan trip Home Tomorrow', 'Renew passport Medium priority Monday', 'File taxes Apr 20']);
 
   await app.close();
 });
@@ -342,7 +349,7 @@ test('more than 200 rows: the first 200 show, and Show more adds 200 at a time',
   await app.close();
 });
 
-test('Skip to tasks is the first control, shows only with focus, and moves focus to the main region', async () => {
+test('Skip to tasks is the first control, shows only with focus, and moves focus to the add-task field, or to the main region where there is none', async () => {
   const app = await openApp({ saved: sample() });
   const { page } = app;
   const skip = page.getByRole('button', { name: 'Skip to tasks' });
@@ -353,10 +360,18 @@ test('Skip to tasks is the first control, shows only with focus, and moves focus
   assert.equal(await focused(page), 'skip');
   assert.equal(await skip.evaluate((button) => getComputedStyle(button).opacity), '1');
   await page.keyboard.press('Enter');
-  assert.equal(await focused(page), 'main');
+  assert.equal(await focused(page), 'new-task');
   assert.equal(await hash(page), '', 'a button, so the address is left alone');
   await page.keyboard.press('Tab');
   assert.equal(await focused(page), 'Complete “Buy milk”', 'the next Tab is in the list');
+
+  // Completed has no add-task field.
+  await page.getByRole('link', { name: /^Completed/ }).click();
+  await heading(page, 'Completed').waitFor();
+  assert.equal(await page.getByRole('form', { name: 'New task' }).count(), 0);
+  await skip.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await focused(page), 'main');
 
   await app.close();
 });
@@ -399,9 +414,13 @@ test('controls whose behaviour is not built yet stay out of sight (shorten this 
   const { page } = app;
   await page.getByRole('checkbox', { name: 'Complete “Buy milk”' }).waitFor();
   await page.getByRole('link', { name: /^Work/ }).hover();
+  await page.getByRole('textbox', { name: 'Add a task' }).focus();
+  await page.getByRole('button', { name: 'Add task' }).waitFor();
 
   const notWired = [
-    page.getByRole('form', { name: 'New task' }),
+    page.getByRole('button', { name: 'Due date', exact: true }),
+    page.getByRole('button', { name: 'Priority', exact: true }),
+    page.getByRole('button', { name: 'List', exact: true }),
     page.getByRole('search'),
     page.getByRole('button', { name: 'New list' }),
     page.getByRole('button', { name: 'List options for “Work”' }),

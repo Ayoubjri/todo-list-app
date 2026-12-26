@@ -312,7 +312,7 @@ All mutations are synchronous, optimistic and never throw: the state changes at 
 
 ```js
 store.addTask(fields)            // fields: { title, notes?, due?, priority?, listId?, order? }; order defaults to top (orderAtTop of open tasks). Returns the new id, or null if the title is empty after normalisation.
-store.updateTask(id, patch)      // patch may hold title, notes, due, priority, listId, order, done. Sets updatedAt. Setting done true sets doneAt = now; false clears it. An empty title is ignored (the old title stays). Changing title, notes, due, priority or listId on a task with `sample` removes the sample flag; changing done or order does not. Unknown id: no-op.
+store.updateTask(id, patch)      // patch may hold title, notes, due, priority, listId, order, done. Sets updatedAt. Setting done true sets doneAt = now; false clears it. A finite `doneAt` given together with `done: true` is kept instead of now (the undo of un-completing uses it); `doneAt` in any other patch is ignored. An empty title is ignored (the old title stays). Changing title, notes, due, priority or listId on a task with `sample` removes the sample flag; changing done or order does not. Unknown id: no-op.
 store.reorder(updates)           // [{ id, order }] applied together (one notification)
 store.removeTask(id)             // returns the removed Task (for undo) or null
 store.restoreTask(task)          // puts back a removed task under the same id with the same fields

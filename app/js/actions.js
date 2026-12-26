@@ -9,21 +9,27 @@
  *
  *   store   the data store (store.js)
  *   app     the interface state and the render loop, from app.js:
- *             app.state             read-only: { view, today, pages, narrow, listsOpen, ... }
+ *             app.state             read-only: { view, today, pages, draft, narrow, listsOpen, ... }
  *             app.set(patch)        change interface state (a render follows)
  *             app.show(view, hash)  change the view and the address; true when the view did change
  *             app.model()           the view model as it would be drawn now
  *             app.hold(task), app.release(id)   lingering
+ *             app.draft()           what the add-task field would add now: { title, due, priority, list }
+ *             app.orderAtTop()      the order that puts a new task above every row that reads as open
  *             app.flush()           draw now, so that focus can be given to what was just drawn
  *             app.focusMain()       focus the main region
- *   ui      the interface modules, filled in by app.js once they exist: { toast, nav, tasklist }
+ *   ui      the interface modules, filled in by app.js once they exist: { toast, nav, banners, composer, tasklist }
  *
  * The actions:
  *   navigate(view)      show a view
  *   toggleDone(id)      complete or un-complete a task
  *   openTask(id)        open a task's editor (not built yet)
  *   undo()              reverse the most recent command that can be undone
+ *   setDraft(text), removeChip(kind), addTask()   the add-task field
  *   focusAddTask()      put focus where a new task is typed
+ *   removeSamples()     remove the starter tasks
+ *   importLeftovers(), discardLeftovers()   tasks an earlier visit left in this browser
+ *   saveFailed(error)   tell the person that a change could not be saved
  *   toggleLists(), closeLists()   the lists panel of small screens
  *   showMore()          show the next 200 rows
  *
@@ -43,6 +49,8 @@
  * Focus: an action that draws something and then focuses it calls `app.flush()` in between,
  * because rendering otherwise waits for the next animation frame.
  */
+
+import { LIMITS, LIST_COLORS } from './model.js';
 
 /** How many undos are kept. */
 const UNDO_KEPT = 20;
@@ -69,7 +77,18 @@ function tasksCount(count) {
 }
 
 /**
- * @param {{ store: import('./store.js').Store, app: object, ui: { toast?: object, nav?: object, tasklist?: object } }} parts
+ * The colour a new list gets: the first of LIST_COLORS that no list has yet, and once every
+ * colour is taken, round again.
+ * @param {readonly { color: string }[]} lists
+ * @returns {string}
+ */
+function nextListColor(lists) {
+  return LIST_COLORS.find((color) => !lists.some((list) => list.color === color)) ?? LIST_COLORS[lists.length % LIST_COLORS.length];
+}
+
+/**
+ * @param {{ store: import('./store.js').Store, app: object,
+ *   ui: { toast?: object, nav?: object, banners?: object, composer?: object, tasklist?: object } }} parts
  */
 export function createActions({ store, app, ui }) {
   /** Undos not used yet, oldest first: { undo, focus, toast }. */
@@ -77,9 +96,9 @@ export function createActions({ store, app, ui }) {
 
   const taskById = (id) => store.getState().tasks.find((task) => task.id === id) ?? null;
 
-  /** Put focus where a new task is typed. Until the add-task field is wired, and in views without it, that is the main region. */
+  /** Put focus where a new task is typed: the add-task field, or the main region where there is none to type in. */
   function focusAddTask() {
-    app.focusMain();
+    if (!ui.composer.focus()) app.focusMain();
   }
 
   function runUndo(entry) {
@@ -160,7 +179,8 @@ export function createActions({ store, app, ui }) {
         done ? `Completed ${quoted(task.title)}` : `Marked ${quoted(task.title)} as not done`,
         () => {
           app.release(id);
-          store.updateTask(id, { done: !done });
+          // Completing again would stamp it with this moment: give it back the time it was completed at.
+          store.updateTask(id, done ? { done: false } : { done: true, doneAt: task.doneAt });
         },
         () => ui.tasklist.focusTask(id, 'toggle'),
       );
@@ -179,7 +199,98 @@ export function createActions({ store, app, ui }) {
       if (entry) runUndo(entry);
     },
 
+    /**
+     * The text of the add-task field changed.
+     * @param {string} text
+     */
+    setDraft(text) {
+      // A field emptied by hand is a fresh start: what was set aside for the old text says nothing about the next.
+      app.set({ draft: { text, ignore: text === '' ? [] : app.state.draft.ignore } });
+    },
+
+    /**
+     * Remove a chip from the add-task field: the new task gets none of that, whether it was
+     * typed (the words stay in the title) or came from the view.
+     * @param {'due'|'priority'|'list'} kind
+     */
+    removeChip(kind) {
+      const { draft } = app.state;
+      if (!draft.ignore.includes(kind)) app.set({ draft: { ...draft, ignore: [...draft.ignore, kind] } });
+      // The button that was pressed goes with its chip.
+      app.flush();
+      focusAddTask();
+    },
+
+    /**
+     * Add the task the add-task field describes, at the top, creating its list first when the
+     * list is new. An empty title adds nothing.
+     */
+    addTask() {
+      const { title, due, priority, list } = app.draft();
+      if (title === '') return;
+      let listId = list?.id ?? null;
+      if (list?.isNew) {
+        listId = store.addList({ name: list.name, color: nextListColor(store.getState().lists) });
+        if (listId === null) return;
+      }
+      const id = store.addTask({ title, due, priority: priority ?? 0, listId, order: app.orderAtTop() });
+      // Refused (the limit, or a store that accepts no changes): the draft stays, saveFailed says why.
+      if (id === null) return;
+      app.set({ draft: { text: '', ignore: [] } });
+      app.flush();
+      focusAddTask();
+      ui.toast.announce(`Added ${quoted(title)}`);
+    },
+
     focusAddTask,
+
+    /** Remove the starter tasks: the ones not yet stored, or the stored ones that still carry the flag. */
+    removeSamples() {
+      const before = store.getState();
+      let removed = [];
+      if (before.samplePreview) {
+        store.dismissSamples();
+        if (!store.getState().samplePreview) removed = before.tasks.filter((task) => task.sample === true);
+      } else {
+        removed = store.removeSamples() ?? [];
+      }
+      if (removed.length === 0) return;
+      undoable('Removed starter tasks', () => store.restoreTasks(removed), () => ui.banners.focus('samples'));
+    },
+
+    /** Copy the tasks an earlier visit left in this browser into the account. */
+    importLeftovers() {
+      const count = store.getState().leftovers;
+      if (count === 0) return;
+      store.importLeftovers().then(() => {
+        // Whatever could not be copied stays offered, and saveFailed has said so.
+        if (store.getState().leftovers === 0) ui.toast.announce(`Added ${tasksCount(count)} to your list`);
+      });
+    },
+
+    /** Forget the tasks an earlier visit left in this browser. */
+    discardLeftovers() {
+      const count = store.getState().leftovers;
+      store.discardLeftovers();
+      if (count > 0 && store.getState().leftovers === 0) ui.toast.announce(`Discarded ${tasksCount(count)}`);
+    },
+
+    /**
+     * Tell the person that one change could not be saved.
+     * @param {import('./store.js').StoreError} error
+     */
+    saveFailed({ op, id, code }) {
+      if (code === 'limit') {
+        const lists = op === 'addList';
+        const most = (lists ? LIMITS.lists : LIMITS.tasks).toLocaleString('en-US');
+        ui.toast.show(lists ? `You have reached ${most} lists. Delete a list to make room.` : `You have reached ${most} tasks. Delete completed tasks to make room.`);
+        return;
+      }
+      // The store reports before it lets go of the change, so what could not be saved is still there to be named.
+      const { tasks, lists } = store.getState();
+      const name = tasks.find((task) => task.id === id)?.title ?? lists.find((list) => list.id === id)?.name;
+      ui.toast.show(`Could not save ${name === undefined ? 'your changes' : quoted(name)}. Check your connection and try again.`);
+    },
 
     /** Open the lists panel of small screens and move focus into it, or close it. */
     toggleLists() {

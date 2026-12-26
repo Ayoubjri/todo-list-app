@@ -92,7 +92,7 @@ test('clicking again within 900 ms reverses the change and ends the lingering: t
   await app.close();
 });
 
-test('when a row leaves, focus moves to the same control in the next row, else the previous one, else out of the empty list', async () => {
+test('when a row leaves, focus moves to the same control in the next row, else the previous one, else to the add-task field', async () => {
   const app = await openApp({ saved: sample() });
   const { page } = app;
   const ring = () => page.evaluate(() => document.activeElement.matches(':focus-visible'));
@@ -114,7 +114,7 @@ test('when a row leaves, focus moves to the same control in the next row, else t
   await eventually(() => titles(page), ['Buy milk', 'Plan trip']);
   assert.equal(await focused(page), 'Complete “Plan trip”');
 
-  // Several completed quickly, down to the last row: each leaves, the view empties, focus goes to the main region.
+  // Several completed quickly, down to the last row: each leaves, the view empties, focus goes to the add-task field.
   await page.keyboard.press('Space');
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab');
@@ -123,7 +123,7 @@ test('when a row leaves, focus moves to the same control in the next row, else t
   await eventually(() => titles(page), ['✓ Buy milk', '✓ Plan trip']);
   await page.clock.fastForward(LINGER);
   await eventually(() => titles(page), []);
-  assert.equal(await focused(page), 'main');
+  assert.equal(await focused(page), 'new-task');
   assert.equal(await page.getByText('No tasks yet.').isVisible(), true);
   assert.equal(await count(page, /^All tasks/), '0');
 
@@ -171,6 +171,29 @@ test('un-completing in Completed works the same way in reverse', async () => {
   await undo(page).click();
   await eventually(() => titles(page), ['✓ Book flights']);
   assert.equal(await focused(page), 'Complete “Book flights”');
+
+  await app.close();
+});
+
+test('undoing an un-complete restores the task exactly: its completion time, and with it its place in Completed', async () => {
+  const saved = sample();
+  saved.tasks.report = { title: 'Send report', done: true, doneAt: Date.parse('2026-03-11T09:00:00Z'), order: 6 };
+  saved.tasks.chore = { title: 'Old chore', done: true, doneAt: Date.parse('2026-03-01T15:00:00Z'), order: 7 };
+  const app = await openApp({ saved, hash: '#completed' });
+  const { page } = app;
+  const all = ['✓ Book flights', '✓ Send report', '✓ Old chore'];
+  await eventually(() => titles(page), all);
+
+  await box(page, 'Send report').uncheck();
+  await page.clock.fastForward(LINGER);
+  await eventually(() => titles(page), ['✓ Book flights', '✓ Old chore']);
+  await eventually(async () => (await stored(page)).report.doneAt, null);
+
+  await page.clock.fastForward(60_000);
+  await page.keyboard.press('Control+z');
+  await eventually(() => titles(page), all, { message: 'back in the middle, not at the top' });
+  await eventually(async () => [(await stored(page)).report.done, (await stored(page)).report.doneAt], [true, Date.parse('2026-03-11T09:00:00Z')]);
+  assert.equal((await page.getByRole('listitem').filter({ hasText: 'Send report' }).innerText()).replace(/\s+/g, ' ').trim(), 'Send report Yesterday');
 
   await app.close();
 });

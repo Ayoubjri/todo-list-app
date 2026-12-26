@@ -84,6 +84,7 @@ Append `tpl-banner` clones; remove them when they no longer apply. An empty cont
 
 - `tpl-banner`: slots `text`, `actions`.
 - `tpl-banner-action`: a button (`banner-action`); set its `textContent` and append it to `actions`. An empty `actions` takes no room.
+- `banners.js` adds `data-banner` to each banner (`samples`, `leftovers`, or the store's `problem`) and `data-command` to each button (`remove-samples`, `import-leftovers`, `discard-leftovers`, `show-completed`); no style reads them. A button that would change data is `disabled` while the store accepts no changes (`problem: 'lost'`).
 
 ## Day rule (`[data-slot="dayrule"]`)
 
@@ -108,7 +109,7 @@ The measure is `aria-hidden`; the reading carries the information.
 
 The whole form is `hidden` in Completed and Search.
 
-The second line (chips, pick buttons, `Add task`) shows while focus is inside the form or the field has text. Set `data-open` on the form to hold it open while a menu or popover anchored to it is open, and during a press on one of its buttons (some browsers do not focus a button on click).
+The second line (chips, pick buttons, `Add task`) shows while focus is inside the form or the field has text. Set `data-open` on the form to hold it open while a menu or popover anchored to it is open. `composer.js` holds it open in the same way with `data-pressed`, from any press (`pointerdown`, anywhere in the page) that begins while the line is open until the click is over: the press takes focus from the field, and without the hold the line would close and the list would move up under the pointer before the click lands (and some browsers do not focus a button on click).
 
 ### `tpl-chip`
 
@@ -126,6 +127,7 @@ One `<ul>` holds rows and, in Today and Upcoming, section headings, as siblings 
 | `aria-busy="true"` | `#tasks` | store | Present at start; remove it when `data-phase` is `ready` |
 | `data-sortable` | `#tasks` | view | Shows the drag handles. Set only where reordering is allowed. |
 | `data-sorting` | `#tasks` | drag | During a drag: rows move through `--shift`, text selection is off |
+| `disabled` | every row's checkbox | store | While `problem` is `lost`: the box reads as part of the sheet and cannot be changed |
 
 ### `tpl-task`: a row (`<li>`)
 

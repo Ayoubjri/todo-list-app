@@ -32,6 +32,7 @@ app/                 the published site: nothing but the files the page needs go
   js/ui/dom.js       small DOM helpers (element builder that only ever sets text, icon helper, focus helpers)
   js/ui/nav.js       navigation: views, lists, counts, search field, status line, the index bar and lists panel on small screens
   js/ui/header.js    the main header: title, date, today's progress, the Completed count
+  js/ui/banners.js   the banners above the add-task field
   js/ui/tasklist.js  the task list: sections, rows, empty and loading states
   js/ui/editor.js    the in-place task editor that a row expands into
   js/ui/composer.js  the add-task field with shorthand chips
@@ -102,6 +103,7 @@ Rendering is a function of (store state, interface state). The task list reconci
   - browser, no host: `Saved in this browser`
   - browser with problem `unreachable` or `view-only`: `Saved in this browser only`
   - memory: `Not saved`
+  - any mode with problem `lost`: `Connection lost` (`data-status` `memory`)
 
   The status element also takes `data-status` for its icon: `account`, `saving`, `browser`, `browser-only` or `memory`, in the same order as the texts above.
 - The first control in the page is a `Skip to tasks` button, visible only while it has focus. It moves focus to the add-task field, or to the main region in views that have no add-task field.
@@ -137,10 +139,10 @@ A `<form>` with the accessible name `New task` holding one single-line field: ac
 - Three small buttons set the same things by hand: `Due date` (opens the date popover), `Priority` (a menu of `menuitemradio` items `None`, `Low`, `Medium`, `High`), `List` (a menu of `menuitemradio` items `No list` and each list). A value picked by hand wins over a typed one.
 - Context defaults, shown as chips like any other: in Today the due date is today; in Upcoming it is tomorrow; in a list view the list is that list. Typed or picked values win.
 - Removing a chip means "none of that": the type is added to `ignore` (so the typed word stays in the title as ordinary text) and any picked value or default for it is dropped.
-- Enter adds the task (never while `event.isComposing`). An `Add task` button does the same for touch and pointer; it is disabled while the title would be empty. After adding: the field is cleared and keeps focus, picks and ignores reset, the new task is at the top in My order, and `Added “<title>”` is announced politely. If the list is new it is created first.
+- Enter adds the task (never while `event.isComposing`). An `Add task` button does the same for touch and pointer; it is disabled while the title would be empty. After adding: the field is cleared and keeps focus, picks and ignores reset, the new task is at the top in My order, and `Added “<title>”` is announced politely. If the list is new it is created first. If the new task is not shown in the current view (its due date or list puts it elsewhere), a toast says `Added “<title>”` as well, so that a sighted person sees where it went.
 - An empty or whitespace-only title adds nothing.
 - Escape blurs the field and keeps the text.
-- While the store is `connecting` or `loading`, and when `problem` is `lost`, the field is disabled; while loading its placeholder is `Loading your tasks…`.
+- While the store is `connecting` or `loading`, and when `problem` is `lost`, the field is disabled; while connecting or loading its placeholder is `Loading your tasks…`.
 - A hint `Enter to add` is visible while the field has text. While the field is empty, the hint `Type a date, !priority or #list` is shown instead where there is room.
 - Chips, the three pick buttons, the hint and `Add task` share one line under the field, which is shown while the field has focus or text (see `DESIGN.md`). Chips come first, then the pick buttons. A pick button is shown only while its value is not set.
 
@@ -161,7 +163,7 @@ Clicking anywhere on the row that is not a control opens the editor.
 
 **Completing.** Checking the box calls `store.updateTask(id, { done: true })` at once (never delay the save: the page may close). The row then *lingers*: it stays exactly where it is for 900 ms in its new look (mark drawn, title struck through) and only then leaves the view or moves to its new place; the delay lets a mis-click be put right by clicking again, which reverses the change and ends the lingering. A toast `Completed “<title>”` offers `Undo`. Un-completing (in Completed or Search) works the same way in reverse: toast `Marked “<title>” as not done`, `Undo`.
 
-How to linger: `app.js` keeps a map of task id to the task as it was before the toggle, with a timer per entry. While an id is in the map, the view model is computed as if the task still had its old `done` value (so it keeps its position in every view), but the row is drawn with the real one. Navigation counts and today's progress always use the real state, so they change at once. When the row finally leaves and it holds keyboard focus, focus moves to the same control in the next row (or the previous one, or the add-task field when the view is now empty). Under reduced motion the row still lingers, then disappears without animation.
+How to linger: `app.js` keeps a map of task id to the task as it was before the toggle, with a timer per entry. While an id is in the map, the view model is computed as if the task still had its old `done` value (so it keeps its position in every view), but the row is drawn with the real one. Navigation counts and today's progress always use the real state, so they change at once. When the row finally leaves and it holds keyboard focus, focus moves to the same control in the next row (or the previous one, or the main region when the view is now empty: not the add-task field, which would bring up the on-screen keyboard on a phone and take `Ctrl+Z` for itself). Under reduced motion the row still lingers, then disappears without animation.
 
 **Sections.** Today shows `Overdue` (when not empty) and `Today`. Upcoming groups by day (`groupByDue`): heading `Tomorrow`, a weekday name for the next six days, otherwise the date; each heading carries the full date. Completed and the other views are flat. A row does not repeat its section's heading: in Upcoming, and under `Today` in the Today view, rows show no due date; rows under `Overdue` keep theirs. More than 200 rows in a view: show the first 200 and a `Show more` button that adds 200 at a time.
 
@@ -211,8 +213,8 @@ One implementation. Opens next to its anchor and stays inside the window (flips 
 
 - One toast at a time, at the bottom of the window (above the index bar on small screens). It stays 6 seconds; the countdown pauses while the pointer is over it or focus is inside it. A new toast replaces the old one. It never covers the add-task field or takes focus.
 - Titles quoted inside toasts and announcements are shortened to 40 characters followed by `…`.
-- Undo is offered for: completing and un-completing, deleting a task, deleting a list, deleting completed tasks, removing starter tasks. Each undo restores exactly what its action changed and nothing else. `Ctrl+Z` / `Cmd+Z` outside a text field performs the most recent undo that has not been used yet (the last 20 are kept, even after their toast has gone). Using an undo closes its toast and announces `Undone`.
-- Announcements for screen readers go through one visually hidden `aria-live="polite"` region that is in the page from the start (the toast's text is announced through it too, so the toast itself needs no live role): added (`Added “<title>”`), completed, deleted, moved (`Moved to position 3 of 8`), undone, and view changes (`Today, 3 tasks`). Write the same text twice in a row by clearing the region first, so that it is announced again.
+- Undo is offered for: completing and un-completing, deleting a task, deleting a list, deleting completed tasks, removing starter tasks. Each undo restores exactly what its action changed and nothing else. `Ctrl+Z` / `Cmd+Z` outside a text field performs the most recent undo that has not been used yet (the last 20 are kept, even after their toast has gone). Using an undo closes its toast and announces `Undone`. While `problem` is `lost` nothing can be undone: toasts show no `Undo` and `Ctrl+Z` does nothing.
+- Announcements for screen readers go through one visually hidden `aria-live="polite"` region that is in the page from the start (the toast's text is announced through it too, so the toast itself needs no live role): added (`Added “<title>”`), completed, deleted, moved (`Moved to position 3 of 8`), undone, view changes (`Today, 3 tasks`), a problem banner's text when it appears, and the result of the leftovers banner (`Added 3 tasks to your list`, `Discarded 3 tasks`). Write the same text twice in a row by clearing the region first, so that it is announced again.
 
 ## Reordering
 

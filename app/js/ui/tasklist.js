@@ -14,6 +14,7 @@
  *     sections: [{ key, name, date, rows }],   name null = no heading (the flat views)
  *     empty: { title, text } | null,
  *     more,         true when there are rows beyond the ones shown
+ *     locked,       the store accepts no changes: the checkboxes are disabled
  *   }
  * and a row is
  *   { id, title, done, lingering, notes, priority, priorityLabel, list: { name, color } | null,
@@ -24,7 +25,8 @@
  * element only when it is not already in place, so an unchanged list is not touched at all.
  * app.js hands over the same row object for a task that did not change, so `entry.row === row`
  * means the row needs no work. Elements are reused across views: a row that is in both keeps
- * its focus.
+ * its focus. app.js also hands over the same `list` object while nothing it is made from has
+ * changed (typing in the add-task field, for one), and then nothing is done at all.
  *
  * To show something new on a row: add the field to the row in app.js (`rowOf`), give `parts`
  * its element, and write it in `patchRow` with the comparing setters from dom.js.
@@ -50,6 +52,9 @@ export function createTaskList(root, actions) {
   /** Rows that are closing up: out of the model, still in the page until their animation ends. */
   const leaving = new Map();
   let viewKey = null;
+  /** The model last drawn. */
+  let drawn = null;
+  let locked = false;
 
   // ---------------------------------------------------------------- events (delegated)
 
@@ -105,8 +110,19 @@ export function createTaskList(root, actions) {
         dueLabel: slot(element, 'due-label'),
       },
     };
+    entry.parts.toggle.disabled = locked;
     rows.set(id, entry);
     return entry;
+  }
+
+  /** Disable every checkbox, or enable them again. A box that holds focus hands it to its title first. */
+  function lock(on) {
+    if (locked === on) return;
+    locked = on;
+    for (const { parts } of rows.values()) {
+      if (on && document.activeElement === parts.toggle) parts.open.focus();
+      parts.toggle.disabled = on;
+    }
   }
 
   function patchRow(entry, row) {
@@ -267,7 +283,10 @@ export function createTaskList(root, actions) {
   return {
     /** @param {object} list  the `list` part of the view model (see the top of this file) */
     render(list) {
+      if (list === drawn) return;
+      drawn = list;
       setAttr(listElement, 'aria-busy', list.loading ? 'true' : null);
+      lock(list.locked);
       renderRows(list);
       renderEmpty(list.empty);
       renderMore(list.more);

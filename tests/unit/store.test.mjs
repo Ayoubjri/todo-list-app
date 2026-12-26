@@ -1018,6 +1018,29 @@ describe('mutations', () => {
     assert.equal(taskOf(store, 'a').updatedAt, NOW + 2000);
   });
 
+  test('updateTask: a finite doneAt given with done true is kept, so that undoing an un-complete restores the completion time', async () => {
+    const { store, storage, clock } = returning({ tasks: { a: body(), b: body(), c: body({ done: true, doneAt: 5 }) } });
+    await clock.advance(1000);
+    store.updateTask('a', { done: true, doneAt: 77 });
+    assert.equal(taskOf(store, 'a').done, true);
+    assert.equal(taskOf(store, 'a').doneAt, 77);
+    assert.equal(taskOf(store, 'a').updatedAt, NOW + 1000);
+    for (const junk of [null, undefined, NaN, Infinity, '77', {}]) {
+      store.updateTask('b', { done: false });
+      store.updateTask('b', { done: true, doneAt: junk });
+      assert.equal(taskOf(store, 'b').doneAt, NOW + 1000, `doneAt ${String(junk)} is not a time: now is used`);
+    }
+    const state = store.getState();
+    store.updateTask('c', { done: true, doneAt: 99 });
+    store.updateTask('b', { doneAt: 99 });
+    store.updateTask('a', { done: false, doneAt: 99 });
+    assert.equal(store.getState().tasks.find((task) => task.id === 'c'), state.tasks.find((task) => task.id === 'c'), 'already done: nothing changes');
+    assert.equal(taskOf(store, 'b').doneAt, NOW + 1000, 'doneAt alone is not a field a patch may hold');
+    assert.equal(taskOf(store, 'a').doneAt, null, 'not done has no completion time');
+    await clock.advance(150);
+    assert.equal(saved(storage).tasks.c.doneAt, 5);
+  });
+
   test('updateTask: an empty title is ignored, the old title stays and the rest of the patch applies', () => {
     const { store } = returning({ tasks: { a: body({ title: 'Keep me' }) } });
     store.updateTask('a', { title: '   ', priority: 3 });
