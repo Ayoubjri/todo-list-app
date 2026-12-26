@@ -1,0 +1,17 @@
+{
+  "name": "todo-list-app",
+  "private": true,
+  "type": "module",
+  "description": "A personal to-do list web app. No build step: app/ is the site.",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test \"tests/unit/**/*.test.mjs\"",
+    "test:e2e": "node --test --test-concurrency=1 \"tests/e2e/**/*.test.cjs\"",
+    "serve": "node tests/support/serve.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

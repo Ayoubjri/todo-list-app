@@ -1,0 +1,22 @@
+# installed packages
+node_modules/
+
+# secrets and local settings
+.env
+.env.*
+*.pem
+*.key
+
+# test and tool output
+test-results/
+playwright-report/
+blob-report/
+coverage/
+*.log
+
+# editor and system files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
