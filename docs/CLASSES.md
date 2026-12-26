@@ -11,6 +11,7 @@ What `app/index.html` and `app/css/app.css` give JavaScript to work with. The lo
 - **Ids in templates are stems.** When cloning `tpl-task`, `tpl-nav-list` and `tpl-chip`, append `-` and the task id, list id or chip kind to every id inside (`task-done-42`, `list-options-7`, `chip-remove-due`). `tpl-list-name`, `tpl-editor`, `tpl-datepop`, `tpl-toast` and `tpl-show-more`: see their sections.
 - `data-task-id`, `data-list-id`, `data-banner` and the like are yours to add; the stylesheet ignores them.
 - `[hidden]` always wins: anything can be hidden with the `hidden` property.
+- `data-shortcuts="off"` on an element turns the single-key shortcuts off inside it, as in a text field (`shortcuts.js` reads it). The editor's template has it.
 - Icons: `<svg class="icon" aria-hidden="true"><use href="#i-name"></use></svg>`. All icons the app needs are already in the markup.
 
 ## Page
@@ -186,6 +187,15 @@ Give it an `aria-label`, then append items:
 | `tpl-list-name` | The name field after `New list…` is chosen |
 
 Items have `tabindex="-1"` and no `data-action`: add your own identifying attribute, and move focus with the arrow keys (roving focus).
+
+`popover.js` builds menus from these templates (`openMenu`), so normally nothing else touches them. What it adds:
+
+| State | On | Effect |
+|---|---|---|
+| `data-menu-item` | every item it builds | Its own hook (the item's place in the list it was given); no style reads it |
+| `disabled` | a `menu__item` | Quiet text, no hover band; the arrow keys skip it |
+| `data-danger` | a `menu__item` that destroys something | None: `Delete list` is plain ink (`DESIGN.md`). It is there for whoever needs to tell such an item apart. |
+| `role="dialog"` in place of `menu` | the menu, while the name field stands in for its items | The items are `hidden` meanwhile |
 
 ### `tpl-datepop` (`role="dialog"`, name `Due date`)
 

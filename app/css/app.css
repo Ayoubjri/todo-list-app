@@ -839,7 +839,8 @@
   }
   .tasks__section:not(:first-child) { margin-top: 18px; }
   .section { font-size: 13px; font-weight: 600; line-height: 20px; }
-  .section__date { margin-left: 6px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  /* A real space separates the date from the name, so that the heading reads as two words; the margin makes up the rest of the gap */
+  .section__date { margin-left: 2px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 
   /* ---------- Editor: the row opens in place ---------- */
 
@@ -1388,6 +1389,7 @@
   .menu__item[data-color] > .menu__label > .tab { display: block; }
   .menu__item[data-priority] > .menu__label > .tally { display: flex; }
   .menu__item:focus-visible, .datepop__choice:focus-visible { background: var(--hover); }
+  .menu__item:disabled, .menu__item:disabled:hover { background: none; color: var(--ink-3); }
   .swatch[aria-checked="true"] > .swatch__tab::after { display: block; }
 
   /* Today is a scale tick under the number; the chosen day is filled */

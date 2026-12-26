@@ -221,7 +221,7 @@
 
 <!-- A section heading inside the task list (Today and Upcoming) -->
 <template id="tpl-section">
-  <li class="tasks__section"><h2 class="section"><span data-slot="name"></span><span class="section__date" data-slot="date"></span></h2></li>
+  <li class="tasks__section"><h2 class="section"><span data-slot="name"></span> <span class="section__date" data-slot="date"></span></h2></li>
 </template>
 
 <!-- A task row -->
@@ -241,7 +241,7 @@
 
 <!-- The editor a row opens into; only one exists at a time, so its ids are used as they are -->
 <template id="tpl-editor">
-  <div class="editor" role="group" aria-label="Edit task">
+  <div class="editor" role="group" aria-label="Edit task" data-shortcuts="off">
     <label class="vh" for="edit-title">Title</label>
     <textarea class="editor__title" id="edit-title" rows="1" maxlength="500" dir="auto" autocomplete="off" enterkeyhint="done"></textarea>
     <div class="editor__body">

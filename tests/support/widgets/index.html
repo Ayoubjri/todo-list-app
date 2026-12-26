@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Widgets</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Encode+Sans:wdth,wght@75..100,400..700&display=swap">
+<link rel="stylesheet" href="/app/css/app.css">
+<style>
+  /* Only what places the samples. Everything the widgets look like comes from app.css. */
+  .w { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+  .w__bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .w__bar > span { display: flex; gap: 8px; }
+  .w__middle { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 16px; min-height: 0; padding: 16px 0; overflow: auto; }
+  .w__box { height: 264px; overflow-y: auto; border: 1px solid var(--rule-strong); }
+  .w__box > .sheet { padding: 0; }
+  .w__side { display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 0 16px; }
+  .w__row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .w__strip { height: 56px; overflow-y: auto; border: 1px solid var(--rule-strong); }
+  .w__strip > div { height: 240px; padding: 8px; }
+  .w__field { height: 28px; padding: 0 8px; border: 1px solid var(--rule-strong); border-radius: 5px; background: var(--field); }
+  .w__log { flex: 1; min-height: 80px; margin: 0; padding: 4px 8px 4px 32px; overflow-y: auto; border: 1px solid var(--rule); font-size: 13px; font-variant-numeric: tabular-nums; list-style: decimal; }
+  .w__note { padding: 12px; }
+  .w__note > p { margin-bottom: 8px; }
+  @media (max-width: 899px) {
+    .w__middle { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+</head>
+<body data-phase="loading">
+
+<!-- A bare page that puts the three interaction widgets on screen with sample content.
+     The sprite, the templates and the shortcuts dialog are taken from /app/index.html when it loads. -->
+
+<div class="w">
+
+  <div class="w__bar">
+    <span>
+      <button class="btn" data-variant="outline" data-size="small" type="button" id="w-due">Due date</button>
+      <button class="btn" data-variant="outline" data-size="small" type="button" id="w-sort">Sort</button>
+      <button class="btn" data-variant="outline" data-size="small" type="button" id="w-note">Note</button>
+    </span>
+    <button class="btn" data-variant="outline" data-size="small" type="button" id="w-options">Options</button>
+  </div>
+
+  <div class="w__middle">
+    <div class="w__box" id="w-box">
+      <div class="sheet"><div class="page">
+        <ul class="tasks" id="w-tasks" aria-label="Tasks" data-sortable></ul>
+      </div></div>
+    </div>
+
+    <div class="w__side">
+      <div class="w__row">
+        <input class="w__field" id="w-text" type="text" aria-label="Text field" autocomplete="off">
+        <select class="w__field" id="w-select" aria-label="Select"><option>One</option><option>Two</option></select>
+        <label><input type="checkbox" id="w-checkbox"> Checkbox</label>
+        <button class="btn" data-variant="quiet" data-size="small" type="button" id="w-plain">Plain button</button>
+        <span data-shortcuts="off"><button class="btn" data-variant="quiet" data-size="small" type="button" id="w-editor">Editor button</button></span>
+      </div>
+      <div class="w__row">
+        <label><input type="checkbox" id="w-enabled" checked> Sorting enabled</label>
+        <button class="btn" data-variant="quiet" data-size="small" type="button" id="w-add">Add row</button>
+      </div>
+      <div class="w__strip" id="w-strip"><div>
+        <button class="btn" data-variant="outline" data-size="small" type="button" id="w-priority">Priority</button>
+      </div></div>
+      <ol class="w__log" id="w-log" role="log" aria-label="Log"></ol>
+    </div>
+  </div>
+
+  <div class="w__bar">
+    <button class="btn" data-variant="outline" data-size="small" type="button" id="w-list">List</button>
+    <button class="btn" data-variant="outline" data-size="small" type="button" id="w-due-end">Due date, end</button>
+  </div>
+
+</div>
+
+<div class="layer" data-slot="layer"></div>
+
+<!-- The content of a plain popover, to try openPopover with something that is neither a menu nor the calendar -->
+<template id="w-tpl-note">
+  <div class="pop w__note" tabindex="-1">
+    <p>A plain popover.</p>
+    <div class="w__row">
+      <button class="btn" data-variant="outline" data-size="small" type="button" data-action="close-note">Close note</button>
+      <button class="btn" data-variant="outline" data-size="small" type="button" data-action="switch-to-sort">Switch to sort</button>
+    </div>
+  </div>
+</template>
+
+<script type="module" src="widgets.js"></script>
+</body>
+</html>

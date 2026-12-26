@@ -204,7 +204,7 @@ A dialog (`role="dialog"`, accessible name `Due date`) with two parts. Choosing 
 
 ## Popovers and menus
 
-One implementation. Opens next to its anchor and stays inside the window (flips above when there is no room below; on narrow screens it spans the width with 16px gutters). Focus moves to the checked item if there is one, else the first; Up, Down, Home and End move between menu items (wrapping), and typing a letter jumps to the next item starting with it; Escape closes and returns focus to the anchor; a click outside closes. Menus use `role="menu"` with `menuitem` or `menuitemradio`; the date popover is a `role="dialog"` with an accessible name. Only one is open at a time.
+One implementation. Opens next to its anchor and stays inside the window (flips above when there is no room below; on narrow screens a menu spans the width with 16px gutters, while the date popover keeps its own width). Focus moves to the checked item if there is one, else the first; in a menu that mixes commands with a row of choices (a list's options) it starts on the first command; Up, Down, Home and End move between menu items (wrapping), and typing a letter jumps to the next item starting with it; Escape closes and returns focus to the anchor; a click outside closes. Menus use `role="menu"` with `menuitem` or `menuitemradio`; the date popover is a `role="dialog"` with an accessible name. Only one is open at a time.
 
 ## Toasts, undo and announcements
 
@@ -223,7 +223,7 @@ In My order in All tasks and list views:
 
 ## Keyboard shortcuts
 
-Single-key shortcuts are ignored while focus is in a text field or select, or anywhere inside the editor, a popover, a menu or a dialog, and whenever Ctrl, Cmd or Alt is held (except the combinations listed). Never use Alt plus a letter (the host uses those). Escape always works.
+Letter shortcuts also work on keyboard layouts without Latin letters (Persian, Arabic, Cyrillic and others): when the key typed is not a Latin letter, the physical key decides (`event.code`). Single-key shortcuts are ignored while focus is in a text field or select, or anywhere inside the editor, a popover, a menu or a dialog, and whenever Ctrl, Cmd or Alt is held (except the combinations listed). Never use Alt plus a letter (the host uses those). Escape always works.
 
 The "focused task" is the row that contains keyboard focus. Rows are not focusable themselves: Tab moves through each row's own controls as in any page, and the arrow keys are a faster way down the list. `ArrowDown`/`J` and `ArrowUp`/`K` move to the same kind of control in the next or previous row (checkbox to checkbox, otherwise the title button); when focus is not in the list at all, `ArrowDown`/`J` goes to the first row's title button. Enter on a row's checkbox opens the task too (Space toggles it, as on any checkbox).
 
