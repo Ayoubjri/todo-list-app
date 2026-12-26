@@ -60,6 +60,7 @@
  * it cannot belong to any single caller.
  */
 import { addDays, diffDays, firstOfNextMonth, isKey, nextMonday, todayKey, weekdayOf } from '../dates.js';
+import { isComposing } from './dom.js';
 
 /** The closest a layer comes to the window's edge, in px. */
 const MARGIN = 8;
@@ -225,7 +226,7 @@ function open(anchor, content, { role, label, onClose, focus, onKeydown }) {
   document.addEventListener(
     'keydown',
     (event) => {
-      if (event.isComposing) return;
+      if (isComposing(event)) return;
       const inside = event.target instanceof Node && content.contains(event.target);
       const stop = () => {
         event.preventDefault();

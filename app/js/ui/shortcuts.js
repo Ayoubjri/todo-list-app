@@ -32,6 +32,8 @@
  * so that a held "/" does not type into the field it has just moved focus to.
  */
 
+import { isComposing } from './dom.js';
+
 /** Where every shortcut is off: these have keys of their own. */
 const OWN_KEYS = 'dialog, [role="dialog"], [role="menu"], [data-slot="layer"]';
 /** Where only bindings with allowInFields run. */
@@ -112,7 +114,7 @@ export function installShortcuts(bindings) {
   document.addEventListener(
     'keydown',
     (event) => {
-      if (event.defaultPrevented || event.isComposing || typeof event.key !== 'string') return;
+      if (event.defaultPrevented || isComposing(event) || typeof event.key !== 'string') return;
       const held = event.repeat && event.code === taken;
       if (!event.repeat) taken = '';
       const place = placeOf(event.target);

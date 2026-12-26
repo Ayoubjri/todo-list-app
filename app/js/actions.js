@@ -13,7 +13,7 @@
  *             app.set(patch)        change interface state (a render follows)
  *             app.remember(patch)   keep some preferences for the next visit ('todolist:ui')
  *             app.edit(id)          the task whose editor is open, or null for none (a render follows)
- *             app.show(view, hash, scroll)   change the view and the address, optionally to a scroll position; true when the view did change
+ *             app.show(view, hash, place)   change the view and the address, optionally to `{ scroll, pages }` of it; true when the view did change
  *             app.listIsGone(view)  whether a view is a list that the store knows it does not hold
  *             app.scrollTop()       how far the main region is scrolled
  *             app.model()           the view model as it would be drawn now
@@ -213,7 +213,7 @@ export function createActions({ store, app, ui }) {
 
   /**
    * Stop the pause that is running and forget where the search would return to.
-   * @returns {{ view: object, scroll: number }|null} where it would have returned to
+   * @returns {{ view: object, scroll: number, pages: number }|null} where it would have returned to
    */
   function dropSearch() {
     clearTimeout(searchTimer);
@@ -232,7 +232,7 @@ export function createActions({ store, app, ui }) {
     if (query === '' || (view.type === 'search' && view.query === query)) return;
     // An open row keeps its place while its editor is open, so the editor closes (and saves) before the rows are filtered.
     shutEditor();
-    if (view.type !== 'search') app.set({ searchFrom: { view, scroll: app.scrollTop() } });
+    if (view.type !== 'search') app.set({ searchFrom: { view, scroll: app.scrollTop(), pages: app.state.pages } });
     app.show({ type: 'search', query }, 'keep');
     announceView();
   }
@@ -244,7 +244,7 @@ export function createActions({ store, app, ui }) {
     shutEditor();
     // A list that was deleted in the meantime is nowhere to return to, and the address still names it.
     if (from === null || app.listIsGone(from.view)) app.show(ALL_TASKS, 'replace');
-    else app.show(from.view, 'keep', from.scroll);
+    else app.show(from.view, 'keep', from);
     announceView();
   }
 
@@ -361,6 +361,9 @@ export function createActions({ store, app, ui }) {
     openView(type) {
       shutEditor();
       navigate({ type });
+      // Drawn at once: the next key may come before the next frame, and must find the rows of
+      // this view under it, not those of the view that is leaving.
+      app.flush();
     },
 
     /**
@@ -456,12 +459,16 @@ export function createActions({ store, app, ui }) {
      */
     moveTaskBy(id, step) {
       if (locked()) return;
-      if (!app.model().list.sortable) {
+      const { sortable, shown } = app.model().list;
+      if (!sortable) {
         ui.toast.announce('Switch to My order to reorder');
         return;
       }
       const from = app.tasksInView().findIndex((task) => task.id === id);
       if (from === -1 || !moveTask(id, from + step)) return;
+      // Moved past the last row shown, among the ones behind `Show more`: those show too, so
+      // that the row stays under the focus it holds and is not moved out of sight.
+      if (from + step >= shown) app.set({ pages: app.state.pages + 1 });
       app.flush();
       ui.tasklist.reveal(id);
     },
@@ -709,9 +716,10 @@ export function createActions({ store, app, ui }) {
     },
 
     /**
-     * Tell the person that one change could not be saved. A task that was just added and never
-     * reached storage is about to go: what was typed for it goes back into the add-task field,
-     * unless the person has typed something else there since.
+     * Tell the person that one change could not be saved, and what to do about it: try again,
+     * or reload the page when the connection to the saved tasks is gone. A task that was just
+     * added and never reached storage is about to go: what was typed for it goes back into the
+     * add-task field, unless the person has typed something else there since.
      * @param {import('./store.js').StoreError} error
      */
     saveFailed({ op, id, code }) {
@@ -724,14 +732,18 @@ export function createActions({ store, app, ui }) {
       // The store reports before it lets go of the change, so what could not be saved is still there to be named.
       const { tasks, lists } = store.getState();
       const name = tasks.find((task) => task.id === id)?.title ?? lists.find((list) => list.id === id)?.name;
+      const what = `Could not save ${name === undefined ? 'your changes' : quoted(name)}.`;
       const typed = op === 'addTask' ? unconfirmed.get(id) : undefined;
       unconfirmed.delete(id);
-      if (typed !== undefined && name !== undefined && app.state.draft.text === '') {
-        app.set({ draft: typed });
-        ui.toast.show(`Could not save ${quoted(name)}. It is back in the add-task field.`);
-        return;
-      }
-      ui.toast.show(`Could not save ${name === undefined ? 'your changes' : quoted(name)}. Check your connection and try again.`);
+      const givenBack = typed !== undefined && name !== undefined && app.state.draft.text === '';
+      if (givenBack) app.set({ draft: typed });
+      // Whether the connection went with the change shows in the store's state only once it has
+      // finished reporting: a moment later. Trying again is no advice for a page that has to be reloaded.
+      queueMicrotask(() => {
+        if (locked()) ui.toast.show(`${what} Reload the page to keep working.`);
+        else if (givenBack) ui.toast.show(`${what} It is back in the add-task field.`);
+        else ui.toast.show(`${what} Check your connection and try again.`);
+      });
     },
 
     /** Every change has reached storage: nothing that was added can fail to save any more. */

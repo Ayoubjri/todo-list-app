@@ -421,3 +421,29 @@ test('no shortcut fires while the person types in a field, and none takes a key 
   assert.deepEqual(await toastText(page), [], 'nothing was completed, deleted or undone');
   await app.close();
 });
+
+test('a key pressed at once after a digit acts on the view the digit showed, not on the rows of the view that is leaving', async () => {
+  const app = await openApp({ saved: sample() });
+  const { page } = app;
+  await heading(page, 'All tasks').waitFor();
+  await edit(page, 'Buy milk').focus();
+  /** Two keys with nothing in between: no frame is drawn before the second arrives. */
+  const press = (...keys) =>
+    page.evaluate((pressed) => {
+      for (const key of pressed) document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    }, keys);
+
+  // Today holds Call dentist (overdue) and Plan trip. From a row of All tasks that is not in it, J has no row to start from.
+  await press('2', 'j');
+  await heading(page, 'Today').waitFor();
+  assert.deepEqual(await titles(page), ['Call dentist', 'Plan trip']);
+  assert.equal(await focused(page), 'Edit “Call dentist”', 'J went to the first row of Today');
+
+  // X completes a row of the new view, never one that was only still drawn.
+  await press('4', 'j', 'x');
+  await heading(page, 'Completed').waitFor();
+  await eventually(() => toastText(page), ['Marked “Book flights” as not done']);
+  assert.equal((await stored(page)).dentist.done ?? false, false);
+
+  await app.close();
+});

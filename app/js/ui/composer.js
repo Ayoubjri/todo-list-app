@@ -9,7 +9,7 @@
  * the calendar of one of its pick buttons is open (`data-open`).
  *
  * Exports:
- *   createComposer(root, actions)  →  { render(composer), focus() }
+ *   createComposer(root, actions)  →  { render(composer), focus(), hasFocus() }
  *
  * `composer` is the `composer` part of the view model built in app.js:
  *   {
@@ -34,7 +34,7 @@
  * is not set, that is, while no chip of its kind exists.
  */
 import { PRIORITIES } from '../model.js';
-import { cloneTemplate, control, focusOn, setAttr, setText, slot } from './dom.js';
+import { cloneTemplate, control, focusOn, isComposing, setAttr, setText, slot } from './dom.js';
 import { openDatePopover, openMenu } from './popover.js';
 
 /** What a screen reader hears before a chip's value, and the name of its remove button. */
@@ -43,8 +43,6 @@ const CHIP_WORDS = {
   priority: { prefix: 'Priority ', remove: 'Remove priority' },
   list: { prefix: 'List ', remove: 'Remove list' },
 };
-/** What a keydown reports as its key code while an input method is composing text. */
-const COMPOSING_KEY_CODE = 229;
 
 /**
  * @param {HTMLFormElement} root  `#composer`
@@ -54,7 +52,7 @@ export function createComposer(root, actions) {
   const input = root.querySelector('#new-task');
   const addButton = root.querySelector('#add-task');
   const chipsElement = slot(root, 'chips');
-  /** @type {Map<string, { element: HTMLElement, label: HTMLElement }>} */
+  /** @type {Map<string, { element: HTMLElement, label: HTMLElement, remove: HTMLButtonElement }>} */
   const chips = new Map();
   const picks = { due: control(root, 'pick-due'), priority: control(root, 'pick-priority'), list: control(root, 'pick-list') };
   /** The model last drawn. */
@@ -69,11 +67,9 @@ export function createComposer(root, actions) {
   });
 
   root.addEventListener('keydown', (event) => {
-    if (event.target !== input) return;
+    // The Enter that confirms a composition and the Escape that cancels it belong to the input method.
+    if (event.target !== input || isComposing(event)) return;
     if (event.key === 'Enter') {
-      // The Enter that confirms a composition belongs to the input method. Some browsers end
-      // the composition before the key arrives; the key code still tells.
-      if (event.isComposing || event.keyCode === COMPOSING_KEY_CODE) return;
       event.preventDefault();
       actions.addTask();
     } else if (event.key === 'Escape') {
@@ -161,13 +157,14 @@ export function createComposer(root, actions) {
     const element = cloneTemplate('tpl-chip', kind);
     element.dataset.kind = kind;
     setText(slot(element, 'kind'), CHIP_WORDS[kind].prefix);
-    control(element, 'remove-chip').setAttribute('aria-label', CHIP_WORDS[kind].remove);
-    const entry = { element, label: slot(element, 'label') };
+    const remove = control(element, 'remove-chip');
+    remove.setAttribute('aria-label', CHIP_WORDS[kind].remove);
+    const entry = { element, label: slot(element, 'label'), remove };
     chips.set(kind, entry);
     return entry;
   }
 
-  function renderChips(wanted) {
+  function renderChips(wanted, disabled) {
     const kinds = new Set(wanted.map((chip) => chip.kind));
     for (const [kind, entry] of chips) {
       if (kinds.has(kind)) continue;
@@ -176,8 +173,10 @@ export function createComposer(root, actions) {
     }
     let cursor = chipsElement.firstElementChild;
     for (const chip of wanted) {
-      const { element, label } = chips.get(chip.kind) ?? createChip(chip.kind);
+      const { element, label, remove } = chips.get(chip.kind) ?? createChip(chip.kind);
       setText(label, chip.label);
+      // A chip of a field that cannot be typed in stays to be read, and cannot be removed.
+      if (remove.disabled !== disabled) remove.disabled = disabled;
       setAttr(element, 'data-priority', chip.priority);
       setAttr(element, 'data-color', chip.color);
       if (element === cursor) cursor = element.nextElementSibling;
@@ -201,7 +200,7 @@ export function createComposer(root, actions) {
       setAttr(input, 'placeholder', composer.placeholder);
       if (input.value !== composer.text) input.value = composer.text;
       if (addButton.disabled === composer.canAdd) addButton.disabled = !composer.canAdd;
-      renderChips(composer.chips);
+      renderChips(composer.chips, composer.disabled);
       for (const [kind, button] of Object.entries(picks)) {
         setAttr(button, 'hidden', composer.chips.some((chip) => chip.kind === kind));
         if (button.disabled !== composer.disabled) button.disabled = composer.disabled;
@@ -216,5 +215,8 @@ export function createComposer(root, actions) {
      * @returns {boolean} false when the field is hidden or disabled
      */
     focus: () => usable() && focusOn(input),
+
+    /** Whether the person is in the field (for the snapshot a reload keeps). */
+    hasFocus: () => document.activeElement === input,
   };
 }

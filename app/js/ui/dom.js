@@ -11,6 +11,7 @@
  *   setText(element, text)      write text, only when it differs
  *   setAttr(element, name, v)   set or remove an attribute, only when it differs
  *   isTextField(element)        whether typing into the element writes text
+ *   isComposing(event)          whether a key press belongs to an input method
  *   focusOn(element)            move focus, and say whether it arrived
  *
  * The setters compare before they write, so a render that changes nothing touches nothing:
@@ -20,6 +21,8 @@
 
 /** Input types that take typed text (the others are buttons, boxes and pickers). */
 const TEXT_INPUTS = new Set(['text', 'search', 'email', 'url', 'tel', 'password', 'number']);
+/** What a keydown reports as its key code while an input method is composing text. */
+const COMPOSING_KEY_CODE = 229;
 
 /**
  * Clone the single root element of a template.
@@ -90,6 +93,17 @@ export function isTextField(element) {
   if (!(element instanceof HTMLElement)) return false;
   if (element instanceof HTMLTextAreaElement || element.isContentEditable) return true;
   return element instanceof HTMLInputElement && TEXT_INPUTS.has(element.type);
+}
+
+/**
+ * Whether a key press belongs to an input method that is composing text: the Enter that
+ * confirms a composition and the Escape that cancels it are not the page's keys. Some
+ * browsers end the composition before the key arrives; the key code still tells.
+ * @param {KeyboardEvent} event  a `keydown`
+ * @returns {boolean}
+ */
+export function isComposing(event) {
+  return event.isComposing || event.keyCode === COMPOSING_KEY_CODE;
 }
 
 /**

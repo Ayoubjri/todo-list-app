@@ -122,7 +122,7 @@ The second line (chips, pick buttons, `Add task`) shows while focus is inside th
 - `data-kind` on the root: `due`, `priority` or `list` (shows the matching mark).
 - `data-priority="1|2|3"` on a priority chip; `data-color` on a list chip (`none` for a list that will be created).
 - Slots: `kind` (hidden prefix for screen readers: `Due `, `Priority `, `List `), `label`.
-- Action: `remove-chip` (`id` stem `chip-remove`, suffix the kind). Give the button its `aria-label`.
+- Action: `remove-chip` (`id` stem `chip-remove`, suffix the kind). Give the button its `aria-label`. `disabled` together with the field: the chip stays to be read.
 
 ## Task list (`#tasks`, `data-slot="tasks"`)
 
@@ -227,7 +227,7 @@ For each day of the month: remove `hidden`, set `textContent` to the day number 
 | Container | Fill |
 |---|---|
 | `[data-slot="empty"]` | A `tpl-empty` clone when the view has no rows: slot `title`; slot `text` is `hidden` until you give it a second line. Clear the container otherwise. |
-| `[data-slot="loading"]` | Six placeholder rows, shown by the stylesheet until `data-phase="ready"`. Nothing to do. `tpl-loading-row` is one more such row, should you want a different number. |
+| `[data-slot="loading"]` | Six placeholder rows, shown by the stylesheet until `data-phase="ready"`. Nothing to do. |
 | `[data-slot="more"]` | A `tpl-show-more` clone (`show-more`, id `show-more`) when there are more than 200 rows. Clear the container otherwise. |
 
 ## Shortcuts dialog (`#shortcuts`)

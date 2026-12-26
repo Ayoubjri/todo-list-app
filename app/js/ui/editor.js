@@ -7,7 +7,8 @@
  * Only one editor exists, so its ids are used as they are.
  *
  * Exports:
- *   createEditor(actions)  →  { element, render(editor), focus(options), commit(), letGo(), unsaved(), restore(values) }
+ *   createEditor(actions)  →  { element, render(editor), focus(options), focusedField(), commit(), letGo(),
+ *                              unsaved(), restore(values) }
  *
  * `editor` is the `editor` part of the view model built in app.js, or null while no task is
  * open (or the open task has no row in the view):
@@ -46,13 +47,11 @@
  * To add a control: put it in `tpl-editor`, draw it in `render`, and add a branch to the
  * delegated `click` or `change` listener that calls an action.
  */
-import { cloneTemplate, control, focusOn, setAttr, setText, slot } from './dom.js';
+import { cloneTemplate, control, focusOn, isComposing, setAttr, setText, slot } from './dom.js';
 import { openDatePopover, openMenu } from './popover.js';
 
 /** Title and notes are saved once the person has not typed for this long. */
 const SAVE_AFTER_MS = 800;
-/** What a keydown reports as its key code while an input method is composing text. */
-const COMPOSING_KEY_CODE = 229;
 /** Each line break, however it is written; a new expression per use, since a global one remembers where it stopped. */
 const lineBreaks = () => /\r\n|\r|\n/g;
 const FIELD_NAMES = ['title', 'notes'];
@@ -82,31 +81,42 @@ export function createEditor(actions) {
   let restored = null;
   /** Whether the press that is under way began inside the open row or the floating layer. */
   let pressBeganInside = false;
-  let fittedWidth = 0;
+  /** The width the fields were last fitted at; -1 while they hold text that was never measured. */
+  let fittedWidth = -1;
 
   // ---------------------------------------------------------------- fields
 
-  /** Make a field as tall as its text (the stylesheet caps the notes and scrolls them). */
-  function fit(field) {
-    if (!field.isConnected) return;
-    field.style.height = 'auto';
-    field.style.height = `${field.scrollHeight}px`;
+  /**
+   * Make fields as tall as their text (the stylesheet caps the notes and scrolls them). All of
+   * them are measured together: each measurement after a change lays the whole list out again,
+   * which is what opening a row costs in a long list.
+   * @param {HTMLTextAreaElement[]} [which]  both fields unless given
+   */
+  function fit(which = FIELD_NAMES.map((name) => fields[name])) {
+    if (!element.isConnected) {
+      fittedWidth = -1;
+      return;
+    }
+    for (const field of which) field.style.height = 'auto';
+    const heights = which.map((field) => field.scrollHeight);
+    fittedWidth = fields.title.clientWidth;
+    which.forEach((field, index) => {
+      field.style.height = `${heights[index]}px`;
+    });
   }
 
   // Lines wrap differently at another width, and nothing can be measured before the editor is
   // in the page. Only the width is followed: fitting changes the height, and must not call itself.
-  new ResizeObserver(([entry]) => {
-    const width = Math.round(entry.contentRect.width);
-    if (width === fittedWidth) return;
-    fittedWidth = width;
-    for (const name of FIELD_NAMES) fit(fields[name]);
+  new ResizeObserver(() => {
+    if (fields.title.clientWidth !== fittedWidth) fit();
   }).observe(element);
 
+  /** Put text into a field. It is fitted with the others, once all are written (see render). */
   function write(name, text) {
     const field = fields[name];
     if (field.value === text) return;
     field.value = text;
-    fit(field);
+    fittedWidth = -1;
   }
 
   /** Bring the fields in line with the task, leaving alone what the person is in the middle of. */
@@ -187,7 +197,7 @@ export function createEditor(actions) {
       field.value = field.value.replace(lineBreaks(), ' ');
       field.setSelectionRange(caret, caret);
     }
-    fit(field);
+    fit([field]);
     noteTyping(name);
   });
 
@@ -199,7 +209,7 @@ export function createEditor(actions) {
   });
 
   element.addEventListener('keydown', (event) => {
-    if (event.isComposing || event.keyCode === COMPOSING_KEY_CODE) return;
+    if (isComposing(event)) return;
     if (event.key === 'Escape' || (event.key === 'Enter' && event.target === fields.title)) {
       event.preventDefault();
       actions.closeEditor();
@@ -325,22 +335,29 @@ export function createEditor(actions) {
       } else {
         drawFields();
       }
+      if (fittedWidth === -1) fit();
       drawControls(editor);
       lock(editor.locked);
     },
 
     /**
-     * Move focus to the title field, with the caret at the end.
-     * @param {{ preventScroll?: boolean }} [options]
+     * Move focus to the title field, or to the notes, with the caret at the end.
+     * @param {{ field?: 'title'|'notes', preventScroll?: boolean }} [options]
      * @returns {boolean} false when the editor is not in the page
      */
-    focus({ preventScroll = false } = {}) {
-      const { title } = fields;
-      title.focus({ preventScroll });
-      if (document.activeElement !== title) return false;
-      title.setSelectionRange(title.value.length, title.value.length);
+    focus({ field: name = 'title', preventScroll = false } = {}) {
+      const field = fields[name];
+      field.focus({ preventScroll });
+      if (document.activeElement !== field) return false;
+      field.setSelectionRange(field.value.length, field.value.length);
       return true;
     },
+
+    /**
+     * The field the person is in (for the snapshot a reload keeps).
+     * @returns {'title'|'notes'|null}
+     */
+    focusedField: () => FIELD_NAMES.find((name) => fields[name] === document.activeElement) ?? null,
 
     commit,
 

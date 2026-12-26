@@ -29,14 +29,15 @@ app/                 the published site: nothing but the files the page needs go
   css/app.css        every style; tokens first
   js/app.js          entry: creates the store, holds interface state, routing, the render loop, time
   js/actions.js      every command a person can give (add, complete, delete, move, undo...), in one place
-  js/ui/dom.js       small DOM helpers (element builder that only ever sets text, icon helper, focus helpers)
+  js/store.js, model.js, views.js, dates.js, quickadd.js, text.js   the core modules: data, rules, dates and the shorthand (docs/SPEC-core.md)
+  js/ui/dom.js       small DOM helpers (cloning a <template>, finding slots and controls, setters that write only what changed, focus helpers)
   js/ui/nav.js       navigation: views, lists, counts, search field, status line, the index bar and lists panel on small screens
   js/ui/header.js    the main header: title, date, today's progress, the Completed count
   js/ui/banners.js   the banners above the add-task field
   js/ui/tasklist.js  the task list: sections, rows, empty and loading states
   js/ui/editor.js    the in-place task editor that a row expands into
   js/ui/composer.js  the add-task field with shorthand chips
-  js/ui/popover.js   popovers and menus (due date, priority, list, list options, sort)
+  js/ui/popover.js   popovers and menus (due date with its calendar, priority, list, list options, sort)
   js/ui/toast.js     toasts and the live region for announcements
   js/ui/dragsort.js  drag to reorder
   js/ui/shortcuts.js keyboard shortcuts and their help dialog
@@ -44,6 +45,8 @@ tests/
   support/serve.mjs     tiny static server
   support/harness.cjs   shared set-up for browser tests (read it before writing one)
   support/fake-claude.cjs   stand-in for the host's window.claude
+  support/widgets/      a page that shows the popover, calendar, drag and shortcut modules on their own, for the widget-*.test.cjs files
+  unit/*.test.mjs       unit tests of the core modules and of the stand-in
   e2e/*.test.cjs        browser tests: node:test + the harness, CommonJS
 ```
 
@@ -56,7 +59,7 @@ Small modules with one job each, wired together in `app.js`. Keep to this shape 
 - **Interface modules are factories**: `createNav(root, actions)`, `createTaskList(root, actions)`, `createComposer(root, actions)` and so on, each returning an object with `render(model)` and whatever focus helpers the others need. No module-level mutable state; no module reaches into another module's DOM.
 - **Events are delegated**: one listener per event type on each module's root, finding the row through `closest('[data-task-id]')`. No listeners per row.
 - **Rendering is incremental.** `render` is scheduled at most once per animation frame. Rows are keyed by task id and patched in place; text is written only when it changed (compare before assigning). Unchanged tasks keep their object identity in the store's state, so `previousTask === task` means the row needs no work.
-- **Markup comes from `<template>` elements in `index.html`** (cloned, then filled through `textContent` and attributes), or from the `dom.js` element builder. Never from HTML strings.
+- **Markup comes from `<template>` elements in `index.html`** (cloned with `cloneTemplate` from `dom.js`, then filled through `textContent` and attributes). Never from HTML strings.
 - Every module starts with a short comment saying what it owns and listing its exports. JSDoc on exports.
 - `document.body.dataset.phase` always equals the store's `phase` (`connecting`, `loading`, `ready`), and `document.body.dataset.mode` its `mode` (absent while it is null). Styles and tests rely on it.
 
@@ -76,12 +79,21 @@ Kept in `app.js`, separate from the store's data:
 ```js
 {
   view: { type: 'all' | 'today' | 'upcoming' | 'completed' | 'list' | 'search', listId?, query? },
-  sort: { all: 'manual' | 'due' | 'priority', lists: { [listId]: same } },   // remembered in localStorage key 'todolist:ui'
+  pages: number,                 // how many pages of 200 rows the view shows: 1, and one more with each `Show more`
+  sort: { all: 'manual' | 'due' | 'priority', lists: { [listId]: 'due' | 'priority' } },   // remembered in localStorage key 'todolist:ui', as is the last view
+  search: string,                // what the search field holds; the view follows it after a short pause
+  searchFrom: null | { view, scroll, pages },   // while the view is a search: where to return to
+  naming: null | { kind: 'new' } | { kind: 'rename', id },   // the in-place name field of the navigation
   editingId: string | null,      // the task whose editor is open
   draft: { text, picked: { due?, priority?, list? }, ignore: [] },   // the composer
-  today: 'YYYY-MM-DD'            // recomputed at local midnight and when the page becomes visible again
+  today: 'YYYY-MM-DD',           // recomputed at local midnight and when the page becomes visible again
+  narrow: boolean,               // the window is below 900px
+  listsOpen: boolean,            // the lists panel of small screens is open
+  savingSlowly: boolean          // an account save has been running for more than 400 ms: the status line says `Saving…`
 }
 ```
+
+Tasks whose `done` was just toggled (they keep their place for 900 ms) and the undo entries are kept beside it, in `app.js` and `actions.js`.
 
 Rendering is a function of (store state, interface state). The task list reconciles by task id: existing row elements are kept and patched, never rebuilt, so focus, text selection and scroll position survive every update. A field that has focus is never overwritten by an update that came from storage.
 
@@ -132,7 +144,7 @@ Rendering is a function of (store state, interface state). The task list reconci
 | `problem: 'lost'` | `The connection to your saved tasks was lost. Reload the page to keep working.` | none (changes are disabled) |
 | `problem: 'blocked'` | `This browser is blocking storage, so tasks will be gone when you close this page.` | none |
 
-Individual save failures from `store.onError` show a toast: `Could not save “<title>”. Check your connection and try again.` (code `limit`: `You have reached 5,000 tasks. Delete completed tasks to make room.`; code `lost`: `Could not save “<title>”. Reload the page to keep working.`).
+Individual save failures from `store.onError` show a toast: `Could not save “<title>”. Check your connection and try again.` The title is that of the task or the name of the list; a failure that names nothing still on the page (a delete, a group of changes) reads `Could not save your changes.` Code `limit`: `You have reached 5,000 tasks. Delete completed tasks to make room.`, or for lists `You have reached 100 lists. Delete a list to make room.` When the connection is lost, the toast ends `Reload the page to keep working.` in place of the advice to try again: for every failure reported while `problem` is `lost`, whatever its code, and for the changes that were on their way when the connection went (the store reports those with the host's own code, a moment before `problem` changes).
 
 ## Composer
 
@@ -144,9 +156,9 @@ A `<form>` with the accessible name `New task` holding one single-line field: ac
 - Removing a chip means "none of that": the type is added to `ignore` (so the typed word stays in the title as ordinary text) and any picked value or default for it is dropped.
 - Enter adds the task (never while `event.isComposing`). An `Add task` button does the same for touch and pointer; it is disabled while the title would be empty. After adding: the field is cleared and keeps focus, picks and ignores reset, the new task is at the top in My order, and `Added “<title>”` is announced politely. If the list is new it is created first. If the new task is not shown in the current view (its due date or list puts it elsewhere), a toast says `Added “<title>”` as well, so that a sighted person sees where it went.
 - An empty or whitespace-only title adds nothing.
-- If the save of a task that was just added fails and the field is still empty, the text goes back into the field as it was typed (shorthand, removed chips and picks included), and the toast ends `It is back in the add-task field.`
+- If the save of a task that was just added fails and the field is still empty, the text goes back into the field as it was typed (shorthand, removed chips and picks included), and the toast ends `It is back in the add-task field.` (When it failed because the connection was lost the text goes back all the same, into the field that is now disabled, and the toast ends `Reload the page to keep working.`)
 - Escape blurs the field and keeps the text.
-- While the store is `connecting` or `loading`, and when `problem` is `lost`, the field is disabled, and the pick buttons with it; while connecting or loading its placeholder is `Loading your tasks…`.
+- While the store is `connecting` or `loading`, and when `problem` is `lost`, the field is disabled, and the pick buttons, `Add task` and the remove buttons of its chips with it (what was typed stays to be read); while connecting or loading its placeholder is `Loading your tasks…`.
 - A hint `Enter to add` is visible while the field has text. While the field is empty, the hint `Type a date, !priority or #list` is shown instead where there is room.
 - Chips, the three pick buttons, the hint and `Add task` share one line under the field, which is shown while the field has focus or text (see `DESIGN.md`). Chips come first, then the pick buttons. A pick button is shown only while its value is not set.
 
@@ -231,7 +243,7 @@ In My order in All tasks and list views:
 
 - Drag the handle with mouse, pen or touch (pointer events; the handle has `touch-action: none`). The row lifts, the others make room, the list scrolls when the pointer nears its top or bottom edge. Dropping calls `store.reorder(moveInOrder(orderedTasks, id, toIndex))`, where `orderedTasks` are all the tasks of the view, those beyond `Show more` included, and announces the new position (`Moved to position 3 of 8`). A list view reorders among its own tasks; the tasks of other lists keep their places. Escape during a drag cancels it.
 - The row whose editor is open has no handle. A drop is not a click: it opens nothing, and an editor open in another row stays open with its text. A drag ends without a move when the rows, their order, the open row or the right to reorder change under it; any other redraw leaves it alone.
-- Keyboard: with focus on a row's checkbox, title button or handle, or on a button of its open editor, `Alt+ArrowUp` and `Alt+ArrowDown` move it one place; focus stays on the same control and the new position is announced. At the top and at the bottom nothing happens and nothing is said. In the editor's text fields and radio groups the keys keep their own meaning (the caret, the choice).
+- Keyboard: with focus on a row's checkbox, title button or handle, or on a button of its open editor, `Alt+ArrowUp` and `Alt+ArrowDown` move it one place; focus stays on the same control and the new position is announced. At the top and at the bottom nothing happens and nothing is said. On the last row shown, while more rows wait behind `Show more`, `Alt+ArrowDown` moves the task among those and shows the next 200, so that the row stays under its focus. While nothing may change (`problem: 'lost'`, or the tasks are still loading) the keys do nothing and say nothing, and a drag that is under way is dropped back where it began. In the editor's text fields and radio groups the keys keep their own meaning (the caret, the choice).
 - In other sorts and views there is no handle, and Alt+arrows announce `Switch to My order to reorder`.
 
 ## Keyboard shortcuts
@@ -266,11 +278,26 @@ The host exposes `window.claude.hot` on hosted pages. Boot like this, exactly:
 
 ```js
 const hot = window.claude?.hot;
-hot?.snapshot?.(() => interfaceSnapshot());   // plain JSON: view, search query, composer text, the open editor's id with its unsaved title and notes, list scroll position
+hot?.snapshot?.(() => interfaceSnapshot());   // plain JSON: view, search query, composer text, the open editor's id with its unsaved title and notes, list scroll position, pages shown, the field that had focus
 if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
 ```
 
-`start(data)` restores from `data` when it has content, otherwise starts normally. The composer's part of the snapshot is `draft: { text, picked, ignore }` and the editor's is `editor: null | { id, title?, notes? }`, with title and notes present only while they are unsaved; after a reload the editor reopens with focus in its title field and the restored text is saved like anything typed. The snapshot also holds the search text (`search`). If the task of a restored editor is not shown in the restored view, its unsaved title and notes are saved at once instead of being dropped. Also call `store.flush()` on `pagehide`.
+`start(data)` restores from `data` when it has content, otherwise starts normally. The snapshot is
+
+```js
+{
+  view: 'all' | 'today' | 'upcoming' | 'completed' | 'list-<id>',   // the hash name; during a search, the view the search returns to
+  search: string,                 // the search text; not empty = the results are showing
+  searchFrom: null | { scroll, pages },   // during a search: how far the view to return to was scrolled, and its pages
+  scroll: number,                 // the list's scroll position (of the results, during a search)
+  pages: number,                  // pages of 200 rows shown (of the results, during a search)
+  draft: { text, picked, ignore },   // the composer
+  editor: null | { id, title?, notes? },   // title and notes only while they are unsaved
+  focus: null | 'composer' | 'search' | 'title' | 'notes'   // the field the person was typing in
+}
+```
+
+Every part is checked before it is used, and a part that is missing or malformed is ignored. After a reload the editor reopens and the restored text is saved like anything typed. Focus returns to the field the snapshot names, once that field can take it (the add-task field is disabled until the tasks have loaded): the add-task field, the search field, or the editor's title or notes, with the caret at the end. A restored editor with no field named gets focus in its title. Focus that the person has moved elsewhere in the meantime is left alone, and nothing but these four fields is given focus. Ending a restored search returns to the view it was started from, scrolled and paged as it was; so does ending a search without a reload. If the task of a restored editor is not shown in the restored view, its unsaved title and notes are saved at once instead of being dropped. Also call `store.flush()` on `pagehide`.
 
 ## Wiring the store
 

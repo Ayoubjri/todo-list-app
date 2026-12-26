@@ -28,7 +28,7 @@ The rule between the header and the list is a scale. It has one division per tas
 - Nothing done: nothing inked, the index at the start, the words on the text axis. Everything done: fully inked, the words at the end.
 - `total` 0: a plain rule with its two end ticks; the words are `Nothing due today`.
 - More than 24 divisions: no inner ticks; the inked length is the proportion done.
-- Completed and Search: a plain rule, no divisions, no reading.
+- Completed and Search measure nothing: a plain hairline in `--rule` (the weight of the lines between rows), with no end ticks, no divisions and no reading. It is there so that the list starts at the same height in every view.
 - The rule is hidden from assistive technology (`aria-hidden`); the words are real text and carry the same information.
 - The index moves with a 200 ms ease when the count changes, and not at all under reduced motion.
 
@@ -68,7 +68,7 @@ The remaining derived tokens (`--mark-ink`, `--pick`, `--pick-ink`, `--raised-in
    - The four views are the index bar fixed at the bottom, each with its count as a readout above its label (Completed shows a tick), a heavy segment over the current one. The fifth slot, `Lists`, opens a panel above the bar: the lists with their counts and options, `New list`, `Keyboard shortcuts`, the status line. The panel is a sheet in the same voice: `--field` surface, a `--rule-strong` line along its top edge, rows on the module, no rounded card. The list behind it is dimmed by a scrim. The `Lists` slot carries the heavy segment while a list is the current view.
    - The add-task field stays the first line of the sheet. Rows are two lines (the title, then one meta line: due, priority, list). Checkboxes and handles are 44px targets; the handle sits at the end of the row.
 4. **The add-task field's second line.** When the field has focus or text, a second line opens under it, as in the mock's compose state. It holds, in this order: a chip for each value that is set (due date, priority, list), a quiet text button for each that is not (`Due date`, `Priority`, `List`), and at the end the `Enter to add` hint (hidden on coarse pointers) and the `Add task` button. `Add task` is outlined, not filled: the filled `--mark` button is kept for `Done` in the editor. While the field is empty and the sheet is wide, the hint `Type a date, !priority or #list` stands at the end of the first line.
-5. **The toast** on small screens sits above the index bar, the full width less 16px gutters, and may wrap to two lines. No sliver of a row may show between it and the bar (the mock has one).
+5. **The toast** on small screens sits above the index bar, the full width less 16px gutters, and may wrap to two lines. No sliver of a row may show between it and the bar (the mock has one): the toast stands on a band of the sheet with a hairline along its top. While the lists panel is open the toast and its band lie over the panel and its scrim, not under them, so that `Undo` stays within reach after a list is deleted there.
 6. **Touch targets.** Chip remove buttons, the sort button and every other control reach 44px on coarse pointers through padding, not by enlarging the mark.
 7. **Words.** Every label, message and accessible name comes from `SPEC-ui.md`. Where the mock's wording differs, `SPEC-ui.md` wins.
 
@@ -80,7 +80,7 @@ Design them in the same voice: the module, the text axis, hairlines, ink first.
 - **Section headings** (Today, Upcoming): 13px, weight 600, on the text axis, in a module-high row; the full date follows in `--ink-3`. No capitals, no fills.
 - **Menus:** `--field` surface, a 1px `--rule-strong` boundary, 8px radius, items on the module (44px on coarse pointers). The checked item has a tick in `--mark` in the margin column. Hover and keyboard focus are the `--hover` band. `Delete list` is plain ink, not red.
 - **Date popover:** the same surface. Quick choices are menu rows with their meaning at the end in `--ink-3`. The calendar sits on the module (seven 36px columns): weekday initials in `--ink-3`; today marked by a short heavy underline in `--ink` (a scale tick, not a circle); the chosen day filled `--pick` with `--pick-ink` text.
-- **Colour choices** in a list's options: the eight colours as tabs in the list mark's shape, enlarged (12 by 20px inside a 36px target); the chosen one carries the tick.
+- **Colour choices** in a list's options: the eight colours as tabs in the list mark's shape, enlarged (12 by 20px inside a 36px target); the chosen one carries the tick. They stand in one row; below 520px in two rows of four, each a quarter of the menu's width and at least 44px wide, so that every colour is a thumb's target down to 320px.
 - **Shortcuts dialog:** a native `<dialog>` on `--field` with an 8px radius and a `--rule-strong` boundary; a two-column ledger of keys and actions on the module; keys drawn as small outlined caps like the mock's `/` hint. Its backdrop dims the sheet.
 - **Empty states:** text only, on the text axis; the first line `--ink` in weight 600, the second `--ink-2`. No illustration.
 - **Loading rows:** the checkbox outline and a grey bar of varying width where each title will be, between hairlines; a slow pulse that stops under reduced motion.

@@ -245,3 +245,117 @@ test('at 5,000 tasks adding says so in a toast and keeps what was typed', async 
 
   await app.close();
 });
+
+test('at 100 lists a new list says so in a toast, and no list is made', async () => {
+  const lists = {};
+  for (let i = 1; i <= 100; i += 1) lists[`l${i}`] = { name: `List ${i}`, color: 'gray', order: i };
+  const app = await openApp({ saved: savedWith({ a: { title: 'Buy milk' } }, lists) });
+  const { page } = app;
+  await box(page, 'Buy milk').waitFor();
+
+  await button(page, 'New list').click();
+  await page.getByRole('textbox', { name: 'List name' }).fill('One more');
+  await page.keyboard.press('Enter');
+  await eventually(() => toastText(page), ['You have reached 100 lists. Delete a list to make room.']);
+  assert.equal(await announced(page), 'You have reached 100 lists. Delete a list to make room.');
+  assert.equal(await page.getByRole('link', { name: /^One more/ }).count(), 0);
+  assert.equal(await page.getByRole('textbox', { name: 'List name' }).count(), 0, 'the name field has gone');
+  assert.equal(await focused(page), 'new-list');
+  assert.equal(Object.keys((await stored(page)).lists).length, 100);
+
+  await app.close();
+});
+
+test('a change that names no task still on the page reads Could not save your changes, and what was deleted comes back', async () => {
+  const app = await openApp({ host: { docs: hostDocs({ a: { title: 'Buy milk', order: 1 }, b: { title: 'Call dentist', order: 2 } }) } });
+  const { page } = app;
+  await box(page, 'Buy milk').waitFor();
+
+  await page.evaluate(() => window.__fake.failNext('unavailable', 2));
+  await button(page, 'Edit “Buy milk”').click();
+  await button(page, 'Delete task').click();
+  await eventually(() => toastText(page), ['Deleted “Buy milk”']);
+  assert.deepEqual(await titles(page), ['Call dentist']);
+  await page.clock.fastForward(1300);
+  await eventually(() => toastText(page), ['Could not save your changes. Check your connection and try again.']);
+  assert.equal(await announced(page), 'Could not save your changes. Check your connection and try again.');
+  await eventually(() => titles(page), ['Buy milk', 'Call dentist']);
+
+  await app.close();
+});
+
+test('a leftovers import that only partly succeeds names the task that was not copied and keeps offering it', async () => {
+  const left = savedWith({ a: { title: 'Typed offline', order: 1 }, b: { title: 'Also offline', order: 2 } });
+  const app = await openApp({ host: { docs: hostDocs({ x: { title: 'In the account', order: 9 } }) }, saved: left });
+  const { page } = app;
+  await box(page, 'In the account').waitFor();
+
+  // The first copy is refused; the second goes through.
+  await page.evaluate(() => window.__fake.failNext('resource_exhausted', 1));
+  await button(page, 'Add them to my list').click();
+  await eventually(() => toastText(page), ['Could not save “Typed offline”. Check your connection and try again.']);
+  await eventually(() => banners(page), [['1 task was saved in this browser while your account could not be reached.', 'Add them to my list', 'Discard']]);
+  await eventually(() => titles(page), ['Also offline', 'In the account']);
+  assert.notEqual(await announced(page), 'Added 2 tasks to your list', 'nothing claims that both were added');
+  assert.deepEqual(Object.values((await stored(page)).tasks).map((task) => task.title), ['Typed offline'], 'the one that was not copied is still in this browser');
+
+  // Asked again, the rest is copied and the banner goes.
+  await button(page, 'Add them to my list').click();
+  await eventually(() => banners(page), []);
+  await eventually(() => announced(page), 'Added 1 task to your list');
+  assert.deepEqual((await titles(page)).sort(), ['Also offline', 'In the account', 'Typed offline']);
+  assert.equal(await stored(page), null);
+
+  await app.close();
+});
+
+test('on a phone-sized screen the banners stack inside the width, their buttons are 44px targets, and each action works by touch', async () => {
+  const left = savedWith({ a: { title: 'Typed offline', order: 1 }, b: { title: 'Also offline', order: 2 } });
+  const docs = hostDocs({ milk: { title: 'Buy milk', order: 1, sample: true }, dentist: { title: 'Call dentist', order: 2 }, old: { title: 'Old chore', done: true, doneAt: 5, order: 3 } });
+  const app = await openApp({ host: { docs }, saved: left, viewport: { width: 390, height: 844 }, touch: true });
+  const { page } = app;
+  await box(page, 'Buy milk').waitFor();
+  // The account fills up on the next change.
+  await page.evaluate(() => window.__fake.failNext('quota_exceeded', 1));
+  await box(page, 'Call dentist').tap();
+  await eventually(() => banners(page), [
+    [STARTERS, 'Remove starter tasks'],
+    ['2 tasks were saved in this browser while your account could not be reached.', 'Add them to my list', 'Discard'],
+    [FULL, 'Go to completed tasks'],
+  ]);
+
+  const layout = await page.evaluate(() => {
+    const buttons = [...document.querySelectorAll('[data-slot="banners"] button')].map((item) => item.getBoundingClientRect());
+    const bands = [...document.querySelectorAll('[data-slot="banners"] > *')].map((item) => item.getBoundingClientRect());
+    return {
+      sideways: document.documentElement.scrollWidth > window.innerWidth || document.getElementById('main').scrollWidth > document.getElementById('main').clientWidth,
+      smallest: Math.min(...buttons.map((area) => Math.min(area.width, area.height))),
+      inside: [...buttons, ...bands].every((area) => area.left >= 0 && area.right <= window.innerWidth),
+      overlapping: buttons.some((one, index) => buttons.slice(index + 1).some((other) => one.left < other.right && other.left < one.right && one.top < other.bottom && other.top < one.bottom)),
+    };
+  });
+  assert.deepEqual(layout, { sideways: false, smallest: 44, inside: true, overlapping: false });
+  assert.equal(await field(page).isEnabled(), true, 'full storage keeps the app usable');
+
+  // Each action, with a finger.
+  await button(page, 'Go to completed tasks').tap();
+  await heading(page, 'Completed').waitFor();
+  assert.equal((await banners(page)).length, 3, 'the banners are above every view');
+  await page.getByRole('link', { name: /^All tasks/ }).tap();
+  await heading(page, 'All tasks').waitFor();
+
+  await button(page, 'Remove starter tasks').tap();
+  await eventually(() => toastText(page), ['Removed starter tasks']);
+  await eventually(() => titles(page), ['Call dentist']);
+  const toast = await page.locator('[data-slot="toasts"] > *').boundingBox();
+  const bar = await page.getByRole('link', { name: /^All tasks/ }).boundingBox();
+  assert.equal(toast.y + toast.height <= bar.y, true, 'the toast lies above the index bar');
+  await button(page, 'Undo').tap();
+  await eventually(() => titles(page), ['Buy milk', 'Call dentist']);
+
+  await button(page, 'Add them to my list').tap();
+  await eventually(async () => (await titles(page)).sort(), ['Also offline', 'Buy milk', 'Call dentist', 'Typed offline']);
+  await eventually(() => banners(page), [[STARTERS, 'Remove starter tasks']], { message: 'the leftovers are in, and with room again the full banner has gone' });
+
+  await app.close();
+});

@@ -596,3 +596,110 @@ test('a title of 500 characters, notes of 5,000 characters and right-to-left tex
 
   await app.close();
 });
+
+test('Enter and Escape do nothing in the editor’s title while an input method is composing', async () => {
+  const app = await openApp({ saved: sample() });
+  const { page } = app;
+  await edit(page, 'Buy milk').click();
+  await titleField(page).fill('ぎゅうにゅう');
+  const key = (init) =>
+    titleField(page).evaluate((input, options) => input.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...options })), init);
+
+  // The Enter that confirms a composition and the Escape that cancels it belong to the input
+  // method. Some browsers end the composition before the key arrives; the key code still tells.
+  for (const init of [{ key: 'Enter', isComposing: true }, { key: 'Enter', keyCode: 229 }, { key: 'Escape', isComposing: true }, { key: 'Escape', keyCode: 229 }]) {
+    assert.equal(await key(init), true, `${JSON.stringify(init)} is left to the input method`);
+    assert.equal(await editor(page).count(), 1, `the editor stays open on ${JSON.stringify(init)}`);
+  }
+  assert.equal(await titleField(page).inputValue(), 'ぎゅうにゅう');
+  assert.equal(await focused(page), 'edit-title');
+  assert.equal((await stored(page)).milk.title, 'Buy milk', 'and nothing was saved by them');
+
+  await page.keyboard.press('Enter');
+  assert.equal(await editor(page).count(), 0);
+  await eventually(async () => (await stored(page)).milk.title, 'ぎゅうにゅう');
+  await app.close();
+});
+
+test('the editor works in Completed as anywhere; un-completing a task while its editor is open saves what was typed, and the row lingers and leaves with its editor', async () => {
+  const done = (minutes) => ({ done: true, doneAt: Date.parse('2026-03-12T09:00:00Z') - minutes * 60_000 });
+  const app = await openApp({
+    saved: savedWith({ ...tasks(), flights: { title: 'Book flights', order: 5, ...done(1) }, crate: { title: 'Return crate', notes: 'Behind the shed', order: 6, ...done(2) }, gift: { title: 'Wrap gift', order: 7, ...done(3) } }, LISTS),
+    hash: '#completed',
+  });
+  const { page } = app;
+  await heading(page, 'Completed').waitFor();
+  assert.deepEqual(await titles(page), ['Book flights', 'Return crate', 'Wrap gift']);
+
+  // Open, change and close: the row stays a completed row in its place.
+  await edit(page, 'Return crate').click();
+  assert.equal(await focused(page), 'edit-title');
+  assert.equal(await notesField(page).inputValue(), 'Behind the shed');
+  await page.keyboard.type(' to the shop');
+  await button(page, 'Due date: No due date').click();
+  await page.getByRole('button', { name: 'Tomorrow' }).click();
+  await editor(page).getByText('High', { exact: true }).click();
+  await button(page, 'Done').click();
+  assert.equal(await editor(page).count(), 0);
+  assert.equal(await focused(page), 'Edit “Return crate to the shop”');
+  assert.deepEqual(await titles(page), ['Book flights', 'Return crate to the shop', 'Wrap gift']);
+  await eventually(async () => {
+    const { crate } = await stored(page);
+    return [crate.title, crate.due, crate.priority, crate.done];
+  }, ['Return crate to the shop', '2026-03-13', 3, true]);
+
+  // Un-completing the open row: the typing is saved first, the toast speaks of the task as it reads.
+  await edit(page, 'Return crate to the shop').click();
+  await page.keyboard.type(' on Monday');
+  await page.locator('[data-task-id="crate"] input[type="checkbox"]').click();
+  assert.deepEqual(await toastText(page), ['Marked “Return crate to the shop on Monday” as not done']);
+  await eventually(async () => {
+    const { crate } = await stored(page);
+    return [crate.title, crate.done, crate.doneAt];
+  }, ['Return crate to the shop on Monday', false, null]);
+  assert.equal(await editor(page).count(), 1, 'it lingers, still open');
+  assert.deepEqual(await titles(page), ['Book flights', '[open] Return crate to the shop on Monday', 'Wrap gift']);
+  await page.clock.fastForward(LINGER);
+  await eventually(() => titles(page), ['Book flights', 'Wrap gift']);
+  assert.equal(await editor(page).count(), 0);
+  assert.equal(await focused(page), 'Complete “Wrap gift”', 'focus goes to the same control in the next row');
+
+  // Undo puts it back among the completed, where it was, closed.
+  await button(page, 'Undo').click();
+  await eventually(() => titles(page), ['Book flights', 'Return crate to the shop on Monday', 'Wrap gift']);
+  assert.equal(await editor(page).count(), 0);
+  await app.close();
+});
+
+test('the editor works on a row beyond the first 200, after Show more', async () => {
+  const many = {};
+  for (let n = 1; n <= 250; n += 1) many[`t${n}`] = { title: `Task ${n}`, order: n };
+  const app = await openApp({ saved: savedWith(many, LISTS) });
+  const { page } = app;
+  await heading(page, 'All tasks').waitFor();
+  await button(page, 'Show more').click();
+  await edit(page, 'Task 230').click();
+  assert.equal(await focused(page), 'edit-title');
+  assert.equal(await page.locator('#tasks > li[data-open]').getAttribute('data-task-id'), 't230');
+
+  await page.keyboard.type(' revised');
+  await notesField(page).fill('Second page');
+  await button(page, 'List: No list').click();
+  await page.getByRole('menuitemradio', { name: 'Work' }).click();
+  await page.keyboard.press('Escape');
+  assert.equal(await editor(page).count(), 0);
+  assert.equal(await focused(page), 'Edit “Task 230 revised”');
+  const shown = await titles(page);
+  assert.deepEqual([shown.length, shown[229]], [250, 'Task 230 revised'], 'every row is still shown, and the row is where it was');
+  await eventually(async () => {
+    const { t230 } = await stored(page);
+    return [t230.title, t230.notes, t230.listId];
+  }, ['Task 230 revised', 'Second page', 'work']);
+
+  // Deleting it from there hands focus to the next row, also beyond the first 200.
+  await edit(page, 'Task 230 revised').click();
+  await button(page, 'Delete task').click();
+  assert.equal(await focused(page), 'Edit “Task 231”');
+  assert.equal((await titles(page)).length, 249);
+  await app.close();
+});

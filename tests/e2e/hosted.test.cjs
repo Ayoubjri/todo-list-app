@@ -164,6 +164,51 @@ test('while the connection is lost the status line reads Connection lost, toasts
   await app.close();
 });
 
+test('a save that fails because the connection was lost says Reload the page to keep working, as does every change tried afterwards', async () => {
+  const app = await openApp({ host: { docs: twoTasks() } });
+  const { page } = app;
+  // Cut off from the account, so that the change is still on its way when the connection goes for good.
+  await page.evaluate(() => window.__fake.cacheFirst());
+  await box(page, 'Buy milk').check();
+  await eventually(() => toastText(page), ['Completed “Buy milk”']);
+
+  await page.evaluate(() => window.__fake.listenerError('revoked'));
+  await eventually(() => toastText(page), ['Could not save “Buy milk”. Reload the page to keep working.']);
+  await eventually(() => banners(page), [[LOST]]);
+  assert.equal(await button(page, 'Undo').count(), 0);
+
+  // A change tried after that is refused by the store, and the advice is the same.
+  await page.getByRole('button', { name: 'Edit “Call dentist”' }).focus();
+  await page.keyboard.press('x');
+  await eventually(() => toastText(page), ['Could not save “Call dentist”. Reload the page to keep working.']);
+  assert.equal(await box(page, 'Call dentist').isChecked(), false);
+  await page.keyboard.press('Delete');
+  await eventually(() => announced(page), 'Could not save “Call dentist”. Reload the page to keep working.');
+  assert.deepEqual(await titles(page), ['Buy milk', 'Call dentist']);
+  assert.equal(await focused(page), 'Edit “Call dentist”');
+
+  await app.close();
+});
+
+test('a task whose first save was cut off by a lost connection goes back into the add-task field, and the toast says to reload', async () => {
+  const app = await openApp({ host: { docs: twoTasks() } });
+  const { page } = app;
+  await page.evaluate(() => window.__fake.cacheFirst());
+  await field(page).fill('Water the plants tomorrow');
+  await page.keyboard.press('Enter');
+  await box(page, 'Water the plants').waitFor();
+
+  await page.evaluate(() => window.__fake.listenerError('revoked'));
+  await eventually(() => toastText(page), ['Could not save “Water the plants”. Reload the page to keep working.']);
+  // The toast is shown at once; the field is drawn on the frame after it.
+  await eventually(() => page.locator('#new-task').inputValue(), 'Water the plants tomorrow');
+  assert.equal(await page.locator('#new-task').isDisabled(), true);
+  // The reload that the banner asks for brings the text back with it.
+  assert.equal(await page.evaluate(() => window.__fake.hotSnapshot().draft.text), 'Water the plants tomorrow');
+
+  await app.close();
+});
+
 test('changes made on another device appear without disturbing focus or what is being typed', async () => {
   const app = await openApp({ host: { docs: twoTasks() } });
   const { page } = app;
@@ -212,6 +257,67 @@ test('an account that is full says so in a banner and a toast, and the app stays
 
   await button(page, 'Go to completed tasks').click();
   await heading(page, 'Completed').waitFor();
+
+  await app.close();
+});
+
+test('while the connection is lost every control that changes data is disabled or gone, in every view; what is left only looks, moves about and closes', async () => {
+  const docs = hostDocs(
+    {
+      milk: { title: 'Buy milk', order: 1, sample: true },
+      dentist: { title: 'Call dentist', due: '2026-03-12', listId: 'home', order: 2 },
+      flights: { title: 'Book flights', done: true, doneAt: Date.parse('2026-03-12T08:00:00Z'), order: 3 },
+    },
+    { home: { name: 'Home', color: 'green', order: 1 } },
+  );
+  const left = { schema: 1, onboarded: true, tasks: { offline: { title: 'Typed offline', order: 1 } }, lists: {} };
+  const app = await openApp({ host: { docs }, saved: left });
+  const { page } = app;
+  await box(page, 'Buy milk').waitFor();
+  /** Every control a person could still work: visible, not disabled, not read-only. By accessible name or text. */
+  const usable = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('button, input, textarea, select, a[href]')]
+        .filter((control) => control.checkVisibility({ visibilityProperty: true }) && !control.disabled && !control.readOnly && !control.closest('[inert]'))
+        .map((control) => control.getAttribute('aria-label') || control.textContent.replace(/\s+/g, ' ').trim() || control.id),
+    );
+
+  // Everything that can be on the page at once: a draft with chips, an open editor, a toast with Undo, three banners.
+  await box(page, 'Call dentist').check();
+  await button(page, 'Undo').waitFor();
+  await page.clock.fastForward(900);
+  await eventually(() => titles(page), ['Buy milk']);
+  await field(page).fill('Water the plants tomorrow !high #home');
+  await button(page, 'Edit “Buy milk”').click();
+  await eventually(() => page.evaluate(() => window.__fake.writes.every((write) => write.settledAt !== null)), true);
+  await page.evaluate(() => window.__fake.listenerError('revoked'));
+  await eventually(() => banners(page), [
+    [STARTERS, 'Remove starter tasks'],
+    ['1 task was saved in this browser while your account could not be reached.', 'Add them to my list', 'Discard'],
+    [LOST],
+  ]);
+
+  const AROUND = ['Skip to tasks', 'Search', 'All tasks1 open', 'Today0 open', 'Upcoming0 open', 'Completed', 'Home0 open', 'Keyboard shortcuts?'];
+  assert.deepEqual(await usable(), [...AROUND, 'Sort: My order', 'Done']);
+  assert.equal(await page.locator('#composer [data-action="remove-chip"]').count(), 3, 'the chips stay to be read');
+  assert.equal(await page.locator('#tasks').getAttribute('data-sortable'), null);
+
+  // The sort menu changes the view, not the data: it still works. So does the rest of what is left.
+  await button(page, 'Done').click();
+  await button(page, 'Sort: My order').click();
+  await page.getByRole('menuitemradio', { name: 'Due date' }).click();
+  await button(page, 'Sort: Due date').waitFor();
+  await page.getByRole('link', { name: /^Completed/ }).click();
+  await heading(page, 'Completed').waitFor();
+  assert.deepEqual(await usable(), [...AROUND, 'Edit “Call dentist”', 'Edit “Book flights”'], 'Delete completed tasks is disabled, and so are the boxes');
+  await page.getByRole('searchbox', { name: 'Search' }).fill('milk');
+  await heading(page, 'Search').waitFor();
+  assert.deepEqual(await usable(), ['Skip to tasks', 'Search', 'Clear search', ...AROUND.slice(2), 'Edit “Buy milk”']);
+  assert.deepEqual(await toastText(page), ['Completed “Call dentist”'], 'nothing was tried, so nothing is reported as failed');
+  assert.equal(await button(page, 'Undo').count(), 0);
+  const stillThere = await page.evaluate(() => Object.keys(window.__fake.dump()).length);
+  assert.equal(stillThere, 5, 'and the account holds what it held');
+  assert.equal((await stored(page)).tasks.offline.title, 'Typed offline', 'the leftovers too');
 
   await app.close();
 });

@@ -304,3 +304,128 @@ test('on a phone the handles always show, and a finger drags the starter task th
   assert.deepEqual(await titles(page), moved);
   await app.close();
 });
+
+test('Alt+ArrowDown on the last row shown, while more wait behind Show more, shows the next 200 so that the row stays under its focus', async () => {
+  const many = {};
+  for (let n = 1; n <= 450; n += 1) many[`t${n}`] = { title: `Task ${n}`, order: n };
+  const app = await openApp({ saved: savedWith(many) });
+  const { page } = app;
+  await heading(page, 'All tasks').waitFor();
+  const numbers = async (from, to) => (await titles(page)).slice(from, to).map((title) => Number(title.slice(5)));
+  assert.equal((await titles(page)).length, 200);
+
+  await edit(page, 'Task 200').focus();
+  await page.keyboard.press('Alt+ArrowDown');
+  await eventually(async () => (await titles(page)).length, 400);
+  assert.deepEqual(await numbers(197, 203), [198, 199, 201, 200, 202, 203]);
+  assert.equal(await announced(page), 'Moved to position 201 of 450');
+  assert.equal(await focused(page), 'Edit “Task 200”');
+  const place = await row(page, 'Task 200').evaluate((item) => {
+    const area = item.getBoundingClientRect();
+    return area.top >= 0 && area.bottom <= window.innerHeight;
+  });
+  assert.equal(place, true, 'the row is in view');
+  assert.equal(await page.getByRole('button', { name: 'Show more' }).count(), 1, 'fifty more are still behind it');
+
+  // Back up again: nothing is taken away, and the keys go on working across the old edge.
+  await page.keyboard.press('Alt+ArrowUp');
+  await page.keyboard.press('Alt+ArrowUp');
+  assert.deepEqual(await numbers(197, 203), [198, 200, 199, 201, 202, 203]);
+  assert.equal(await announced(page), 'Moved to position 199 of 450');
+  assert.equal((await titles(page)).length, 400);
+
+  await page.reload();
+  await heading(page, 'All tasks').waitFor();
+  assert.deepEqual(await numbers(197, 200), [198, 200, 199]);
+  await app.close();
+});
+
+test('nothing can be reordered while nothing may change: with the connection lost there are no handles, Alt+arrows move nothing and say nothing, and a drag under way is put back; while loading there are no rows', async () => {
+  const LOST = 'The connection to your saved tasks was lost. Reload the page to keep working.';
+  const app = await openApp({ host: { docs: hostDocs(tasks(), LISTS) } });
+  const { page } = app;
+  await heading(page, 'All tasks').waitFor();
+  await handle(page, 'Buy milk').waitFor();
+  assert.equal(await page.locator('#tasks').getAttribute('data-sortable'), '');
+
+  // The connection goes while a row is in the air.
+  await carry(page, 'Buy milk', 'Call dentist');
+  assert.equal(await page.locator('#tasks').getAttribute('data-sorting'), '');
+  await page.evaluate(() => window.__fake.listenerError('revoked'));
+  await eventually(() => announced(page), LOST);
+  await eventually(() => page.locator('#tasks').getAttribute('data-sortable'), null);
+  await page.mouse.up();
+  assert.deepEqual(await titles(page), START);
+  assert.deepEqual(await dragLeft(page), NOTHING_LEFT);
+  assert.equal(await page.getByRole('button', { name: /^Reorder/ }).count(), 0, 'no handle is left to take hold of');
+
+  for (const control of [edit(page, 'Send invoice'), page.getByRole('link', { name: /^Work/ })]) {
+    await control.focus();
+    await page.keyboard.press('Alt+ArrowDown');
+    await page.keyboard.press('Alt+ArrowUp');
+  }
+  assert.deepEqual(await titles(page), START);
+  assert.equal(await announced(page), LOST, 'nothing was said: not a position, not how to get to My order');
+  assert.equal(await page.locator('[data-slot="toasts"] > *').count(), 0, 'and no complaint about a move that was never tried');
+  const orders = Object.values(await page.evaluate(() => window.__fake.dump())).map((body) => body.order).filter((order) => order !== undefined);
+  assert.deepEqual(orders.sort(), [1, 1, 2, 3, 4, 5, 6], 'the account holds the order it had');
+  await app.close();
+
+  // While the tasks are still arriving there is no row to move, and the keys are nobody's.
+  const loading = await openApp({ host: { hang: true }, waitReady: false });
+  await loading.page.locator('body[data-phase="connecting"] #tasks[aria-busy="true"]').waitFor({ state: 'attached' });
+  assert.equal(await loading.page.locator('#tasks > li').count(), 0);
+  assert.equal(await loading.page.locator('#tasks').getAttribute('data-sortable'), null);
+  await loading.page.keyboard.press('Alt+ArrowDown');
+  assert.equal(await announced(loading.page), '');
+  await loading.close();
+});
+
+test('a long drag: a row carried past the bottom edge of the window, with the list scrolling under the pointer, lands where the gap was some 40 rows down, and stays there after a reload', async () => {
+  const many = {};
+  for (let n = 1; n <= 300; n += 1) many[`t${n}`] = { title: `Task ${n}`, order: n };
+  const app = await openApp({ saved: savedWith(many) });
+  const { page } = app;
+  await heading(page, 'All tasks').waitFor();
+  await page.getByRole('button', { name: 'Show more' }).click();
+  await eventually(async () => (await titles(page)).length, 300);
+  await page.evaluate(() => (document.getElementById('main').scrollTop = 0));
+  const scrolled = () => page.evaluate(() => document.getElementById('main').scrollTop);
+  /** Where the lifted row would land: its own place, plus every row that has made room for it. */
+  const gap = () =>
+    page.locator('#tasks > li[data-task-id]').evaluateAll((rows) => rows.findIndex((item) => item.hasAttribute('data-dragging')) + rows.filter((item) => item.style.getPropertyValue('--shift') !== '').length);
+
+  const from = await centreOf(handle(page, 'Task 3'));
+  const { height } = page.viewportSize();
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x, height - 10, { steps: 10 });
+  // Held at the edge, the list scrolls by itself.
+  await page.waitForFunction(() => document.getElementById('main').scrollTop >= 1100, null, { timeout: 15_000 });
+  // Away from the edge it stops, and the row hangs over the place it would take.
+  await page.mouse.move(from.x, height - 120, { steps: 4 });
+  const stopped = await scrolled();
+  const landing = await gap();
+  assert.equal(await scrolled(), stopped, 'the list has stopped scrolling');
+  assert.equal(landing >= 37 && landing <= 55, true, `some 40 rows down: ${landing}`);
+  await page.mouse.up();
+
+  const expected = [];
+  for (let n = 1; n <= 300; n += 1) if (n !== 3) expected.push(`Task ${n}`);
+  expected.splice(landing, 0, 'Task 3');
+  assert.deepEqual(await titles(page), expected);
+  assert.equal(await announced(page), `Moved to position ${landing + 1} of 300`);
+  assert.deepEqual(await dragLeft(page), NOTHING_LEFT);
+  assert.equal(await editor(page).count(), 0);
+  assert.equal(await scrolled(), stopped, 'the list stays where the drop was made');
+  const dropped = await row(page, 'Task 3').evaluate((item) => {
+    const area = item.getBoundingClientRect();
+    return area.top >= 0 && area.bottom <= window.innerHeight;
+  });
+  assert.equal(dropped, true, 'and the row is there, in view');
+
+  await page.reload();
+  await heading(page, 'All tasks').waitFor();
+  assert.deepEqual(await titles(page), expected.slice(0, 200));
+  await app.close();
+});

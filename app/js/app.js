@@ -20,7 +20,7 @@
  *   View model        buildModel() and one function per region
  *   Render loop       invalidate(), render(), flush()
  *   Surroundings      the day, the window's width, the toast's height, how long a save has been running, what is wrong with saving
- *   Reload            interfaceSnapshot() and restoreInterface()
+ *   Reload            interfaceSnapshot(), restoreInterface() and restoreFocus(): where the person was, kept across a reload
  *   Keys              the keyboard shortcuts: which key gives which command
  *   Boot              wiring, in the order the page needs it
  *
@@ -201,7 +201,7 @@ const interfaceState = {
   sort: sortFrom(readPreferences().sort),
   /** What the search field holds. The view follows it after a short pause (actions.js). */
   search: '',
-  /** While the view is a search: the view to return to and how far it was scrolled, `{ view, scroll }`. */
+  /** While the view is a search: the view to return to, how far it was scrolled and how many pages of it were shown, `{ view, scroll, pages }`. */
   searchFrom: null,
   /** The name field of the navigation: null, `{ kind: 'new' }` for a new list, or `{ kind: 'rename', id }`. */
   naming: null,
@@ -242,15 +242,16 @@ function edit(id) {
  * @param {import('./views.js').View} view
  * @param {'push'|'replace'|'keep'} address  whether the hash gets a new step in the history,
  *   takes the place of the current one, or is left alone
- * @param {number|null} [scroll]  how far down the view opens; default: at the top
+ * @param {{ scroll?: number|null, pages?: number }} [place]  how far down the view opens and how many
+ *   pages of rows it shows; default: at the top, with the first page
  * @returns {boolean} false when that view was already showing
  */
-function show(view, address, scroll = null) {
+function show(view, address, { scroll = null, pages = 1 } = {}) {
   const current = interfaceState.view;
   const changed = view.type !== current.type || view.listId !== current.listId || view.query !== current.query;
   if (changed) {
     interfaceState.view = view;
-    interfaceState.pages = 1;
+    interfaceState.pages = pages;
     scrollToRestore = scroll;
     invalidate();
   }
@@ -747,8 +748,11 @@ let frame = 0;
 let drawnList = null;
 /** A scroll position to return to (from before a reload, or from before a search), waiting for the rows it belongs to. */
 let scrollToRestore = null;
-/** An editor that was open before a reload takes focus again once its row is drawn. */
-let editorToFocus = false;
+/**
+ * The field the person was typing in before a reload (a key of FIELDS), waiting until that field
+ * can take focus again: the add-task field once the tasks are known, the editor's once its row is drawn.
+ */
+let focusToRestore = null;
 
 /**
  * Whether the open task has lost its row for good: it was deleted, here or elsewhere, or it
@@ -796,10 +800,7 @@ function render() {
   // The task list puts the editor's element in the open row; then the editor fills it.
   modules.tasklist.render(model.list);
   modules.editor.render(model.editor);
-  if (editorToFocus && model.editor !== null) {
-    editorToFocus = false;
-    modules.editor.focus({ preventScroll: true });
-  }
+  if (focusToRestore !== null) restoreFocus(model);
 
   if (scrollToRestore !== null && !model.list.loading) {
     main.scrollTop = scrollToRestore;
@@ -886,6 +887,14 @@ function watchProblem(data) {
 
 // ---------------------------------------------------------------- reload
 
+/** The fields a reload gives focus back to, as the snapshot names them: how to tell that one holds focus. */
+const FIELDS = {
+  composer: () => modules.composer.hasFocus(),
+  search: () => modules.nav.searchHasFocus(),
+  title: () => modules.editor.focusedField() === 'title',
+  notes: () => modules.editor.focusedField() === 'notes',
+};
+
 /**
  * What the person is in the middle of, as plain JSON. The host keeps it across the reload
  * that publishing a new version causes, and hands it to restoreInterface(). Add what a
@@ -893,16 +902,31 @@ function watchProblem(data) {
  */
 function interfaceSnapshot() {
   const { view, search, searchFrom } = interfaceState;
+  const searching = view.type === 'search' && searchFrom !== null;
   return {
     // A search is not a view to start in: the view it returns to is, and the text brings the results back.
-    view: nameOfView(view.type === 'search' && searchFrom !== null ? searchFrom.view : view),
+    view: nameOfView(searching ? searchFrom.view : view),
     search,
+    // Where that view was left when the search began, for the search to return to.
+    searchFrom: searching ? { scroll: searchFrom.scroll, pages: searchFrom.pages } : null,
     scroll: main.scrollTop,
     pages: interfaceState.pages,
     draft: { text: interfaceState.draft.text, picked: { ...interfaceState.draft.picked }, ignore: [...interfaceState.draft.ignore] },
     // The open task, with what was typed in its title and notes and is not saved yet.
     editor: interfaceState.editingId === null ? null : { id: interfaceState.editingId, ...modules.editor.unsaved() },
+    // The field the person is typing in.
+    focus: Object.keys(FIELDS).find((field) => FIELDS[field]()) ?? null,
   };
+}
+
+/** How far down a snapshot says a view was scrolled, keeping only what can be a position. */
+function scrollFrom(value) {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+/** How many pages of rows a snapshot says a view showed: at least one, and no more than every task there can be. */
+function pagesFrom(value) {
+  return Number.isInteger(value) && value > 1 ? Math.min(value, Math.ceil(LIMITS.tasks / PAGE_SIZE)) : 1;
 }
 
 /** What a snapshot says was picked by hand for the new task, keeping only what can be a pick. */
@@ -927,13 +951,14 @@ function restoreInterface(snapshot) {
   interfaceState.view = view;
   const search = typeof snapshot.search === 'string' ? snapshot.search.slice(0, SEARCH_MAX) : '';
   if (search.trim() !== '') {
-    // The results show at once; clearing the search returns to the view above, at its top.
+    // The results show at once; clearing the search returns to the view above, where it was left.
+    const from = snapshot.searchFrom !== null && typeof snapshot.searchFrom === 'object' ? snapshot.searchFrom : {};
     interfaceState.search = search;
-    interfaceState.searchFrom = { view, scroll: 0 };
+    interfaceState.searchFrom = { view, scroll: scrollFrom(from.scroll), pages: pagesFrom(from.pages) };
     interfaceState.view = { type: 'search', query: search.trim() };
   }
-  if (Number.isInteger(snapshot.pages) && snapshot.pages > 1) interfaceState.pages = snapshot.pages;
-  if (Number.isFinite(snapshot.scroll) && snapshot.scroll > 0) scrollToRestore = snapshot.scroll;
+  interfaceState.pages = pagesFrom(snapshot.pages);
+  if (scrollFrom(snapshot.scroll) > 0) scrollToRestore = snapshot.scroll;
   const draft = snapshot.draft;
   if (draft !== null && typeof draft === 'object' && typeof draft.text === 'string') {
     const ignore = Array.isArray(draft.ignore) ? DRAFT_KINDS.filter((kind) => draft.ignore.includes(kind)) : [];
@@ -943,12 +968,14 @@ function restoreInterface(snapshot) {
   if (editor !== null && typeof editor === 'object' && typeof editor.id === 'string' && TASK_ID.test(editor.id)) {
     // The task itself arrives with the store; if it is gone by then, the editor closes (render).
     interfaceState.editingId = editor.id;
-    editorToFocus = true;
+    // An editor reopens with focus in its title, unless the snapshot names another field below.
+    focusToRestore = 'title';
     const unsaved = { id: editor.id };
     if (typeof editor.title === 'string') unsaved.title = editor.title.slice(0, LIMITS.title);
     if (typeof editor.notes === 'string') unsaved.notes = editor.notes.slice(0, LIMITS.notes);
     modules.editor.restore(unsaved);
   }
+  if (Object.hasOwn(FIELDS, snapshot.focus)) focusToRestore = snapshot.focus;
 
   // Make the address name the view, so that the back button has somewhere true to return to.
   // No hash at all is left alone for All tasks, and a hash this app does not know is never
@@ -956,6 +983,24 @@ function restoreInterface(snapshot) {
   const name = nameOfView(view);
   const ours = hash === '' ? name !== 'all' : viewFromName(hash) !== null;
   if (ours && hash !== name) window.location.replace(`#${name}`);
+}
+
+/**
+ * Give focus back to the field the person was typing in before the reload, as soon as that
+ * field is there to take it. It is given up when the person has put focus somewhere else in
+ * the meantime, and when the tasks are known and the field is still not there (its task is
+ * gone, or nothing can be added).
+ */
+function restoreFocus(model) {
+  const field = focusToRestore;
+  const elsewhere = document.activeElement !== null && document.activeElement !== document.body;
+  let arrived = false;
+  if (!elsewhere && field === 'search') arrived = modules.nav.focusSearch();
+  else if (!elsewhere && field === 'composer') arrived = modules.composer.focus();
+  else if (!elsewhere && model.editor !== null) arrived = modules.editor.focus({ field, preventScroll: true });
+  const inEditor = field === 'title' || field === 'notes';
+  const stillComing = model.list.loading || (inEditor && interfaceState.editingId !== null && model.editor === null);
+  if (arrived || elsewhere || !stillComing) focusToRestore = null;
 }
 
 // ---------------------------------------------------------------- keys

@@ -9,7 +9,8 @@
  *
  * Exports:
  *   createNav(root, actions)  →  { render(nav), focusPanel(), focusListsButton(), panelHasFocus(),
- *                                  focusNameField(), focusList(id, part), focusNewList(), focusSearch() }
+ *                                  focusNameField(), focusList(id, part), focusNewList(), focusSearch(),
+ *                                  searchHasFocus() }
  *
  * `nav` is the `nav` part of the view model built in app.js:
  *   {
@@ -40,7 +41,7 @@
  * closed before its row goes. A row that leaves while it holds focus hands focus to the same
  * control of the next list, else the one before, else to `New list`.
  */
-import { cloneTemplate, control, focusOn, setAttr, setText, slot } from './dom.js';
+import { cloneTemplate, control, focusOn, isComposing, setAttr, setText, slot } from './dom.js';
 import { openMenu } from './popover.js';
 
 /**
@@ -121,7 +122,7 @@ export function createNav(root, actions) {
 
   // Escape in the name field takes the field away and nothing more.
   root.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || event.isComposing || event.target !== nameField?.input) return;
+    if (event.key !== 'Escape' || isComposing(event) || event.target !== nameField?.input) return;
     actions.cancelNaming();
     event.preventDefault();
   });
@@ -311,5 +312,8 @@ export function createNav(root, actions) {
      * @returns {boolean}
      */
     focusSearch: () => focusOn(searchInput),
+
+    /** Whether the person is in the search field (for the snapshot a reload keeps). */
+    searchHasFocus: () => document.activeElement === searchInput,
   };
 }
