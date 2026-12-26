@@ -290,7 +290,7 @@ export function createStore(options)
 ```
 
 `problem` meanings (the interface words them):
-- `slow`: account mode, 10 s have passed without a full answer from the server; what is shown may be out of date or empty. Cleared by the first confirmed snapshot.
+- `slow`: a host exists and 10 s have passed since `start()` without a full answer from the server, whether the store is still connecting (`claude.use` alone can take more than 60 s) or already loading; what is shown may be out of date or empty. Cleared by the first confirmed tasks snapshot, and when the store settles on the browser back end instead.
 - `view-only`: there is an account store but this viewer may not write to it; the store is in browser mode.
 - `unreachable`: a host exists (`claude` was given) but no account store could be used (`use('db')` or `use('user')` resolved null, or the viewer has no id); the store is in browser mode.
 - `full`: a write was refused with `quota_exceeded` (account) or the browser's storage is full.
@@ -376,15 +376,15 @@ Rules the host imposes (each one must hold, and each has tests):
 7. `quota_exceeded`: report it and set `problem: 'full'`.
 8. `invalid_argument` on a `set` of a new, well-formed task means this viewer may not write. If `can('data.write')` was `false` at start, do not try at all: go to browser mode with `problem: 'view-only'` before showing anything. If it was `true` or `null` and the first write is refused this way, switch to browser mode with `problem: 'view-only'`, carrying the current in-memory tasks and lists (including the change that was refused) into the browser back end so nothing the person typed is lost. This is the only permitted mid-session switch.
 9. `revoked`, `not_granted`, `capability_disabled`, `capability_removed` on any call, or a terminal listener error: `problem: 'lost'`.
-10. **Loading is time-limited.** Start a 10 s timer when subscribing. If it fires before a confirmed tasks snapshot, set `problem: 'slow'`. A confirmed snapshot or a listener error clears it. Never reload or re-subscribe.
+10. **Loading is time-limited.** Start one 10 s timer when `start()` is called and a host exists (`claude` was given): before `claude.use` resolves, because connecting alone can take more than 60 s. If it fires before a confirmed tasks snapshot, set `problem: 'slow'`, whatever phase the store is in. A confirmed tasks snapshot clears it; a listener error or falling back to the browser back end replaces it with their own problem (or none) and cancels the timer. Never reload or re-subscribe.
 
 What the interface sees while writes are pending: for a document with a queued or in-flight local change, show the local version; otherwise show the latest snapshot's version. When a document's last pending write settles, its state is whatever the latest snapshot says (after a refusal that is the server's version, and `onError` fires).
 
 Start-up sequence in account mode:
-1. `phase: 'connecting'`, `mode: null`. Call `claude.use('db')` and `claude.use('user')` together.
+1. `phase: 'connecting'`, `mode: null`. Start the 10 s timer (rule 10). Call `claude.use('db')` and `claude.use('user')` together.
 2. If either is null, or `user.id()` is null: browser mode, `problem: 'unreachable'`, `phase: 'ready'`.
 3. If `user.can('data.write')` is `false`: browser mode, `problem: 'view-only'`.
-4. Otherwise `mode: 'account'`, `phase: 'loading'`; subscribe to the three listeners and start the 10 s timer.
+4. Otherwise `mode: 'account'`, `phase: 'loading'`; subscribe to the three listeners.
 5. On the first tasks snapshot (cached or not): `phase: 'ready'`. `confirmed` becomes true when tasks, lists and meta have each delivered a snapshot with `fromCache: false`.
 6. Without `claude` at all: browser mode, no problem.
 

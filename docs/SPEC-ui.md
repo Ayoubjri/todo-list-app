@@ -1,6 +1,6 @@
 # To-do list: interface specification
 
-A personal to-do list web app. The client's brief, in full: **"a professional and modern todolist"**. This document says how the interface behaves. `DESIGN.md` in the same folder says how it looks (it follows once the visual direction is chosen). `SPEC-core.md` in the same folder defines the data and logic modules the interface is built on (`app/js/text.js`, `dates.js`, `quickadd.js`, `views.js`, `model.js`, `store.js`). Read all three before writing code.
+A personal to-do list web app. The client's brief, in full: **"a professional and modern todolist"**. This document says how the interface behaves. `DESIGN.md` in the same folder says how it looks. `SPEC-core.md` in the same folder defines the data and logic modules the interface is built on (`app/js/text.js`, `dates.js`, `quickadd.js`, `views.js`, `model.js`, `store.js`). Read all three before writing code.
 
 ## Where it runs
 
@@ -30,7 +30,7 @@ app/                 the published site: nothing but the files the page needs go
   js/app.js          entry: creates the store, holds interface state, routing, the render loop, time
   js/actions.js      every command a person can give (add, complete, delete, move, undo...), in one place
   js/ui/dom.js       small DOM helpers (element builder that only ever sets text, icon helper, focus helpers)
-  js/ui/nav.js       navigation: views, lists, counts, search field, status line, the drawer on small screens
+  js/ui/nav.js       navigation: views, lists, counts, search field, status line, the index bar and lists panel on small screens
   js/ui/tasklist.js  the task list: sections, rows, empty and loading states
   js/ui/editor.js    the in-place task editor that a row expands into
   js/ui/composer.js  the add-task field with shorthand chips
@@ -101,12 +101,12 @@ Rendering is a function of (store state, interface state). The task list reconci
   - browser, no host: `Saved in this browser`
   - browser with problem `unreachable` or `view-only`: `Saved in this browser only`
   - memory: `Not saved`
-- Below 900px the navigation is off-screen and opens as a drawer from a `Menu` button in the main header (`aria-expanded`, `aria-controls`): focus moves into it, Escape and a tap outside close it, choosing a view closes it, and focus returns to the button. While closed it is `inert`. Follow the width with `matchMedia` so that widening the window puts the navigation back in place, never inert.
+- Below 900px the same `nav` is laid out in three pieces. The search field is a strip across the top of the window. The four views are an index bar fixed at the bottom, each with its count, followed by a `Lists` button (`aria-expanded`, `aria-controls`). That button opens the lists panel above the bar: the lists with their options, `New list`, `Keyboard shortcuts` and the status line. Opening the panel moves focus to its first control; Escape, a tap outside it, or choosing a list closes it, and focus returns to the `Lists` button. While closed the panel is `inert`; while open, everything outside the navigation is `inert`. While a list is the current view the `Lists` button is marked `data-current`. Follow the width with `matchMedia` so that widening the window puts everything back in the sidebar, never inert.
 
 ## Main header
 
 - Title: the view's name, the list's name, or `Search`.
-- All tasks, Today, Upcoming and list views: today's date (`formatLong`) and today's progress from `progressToday`: `3 of 6 done today` with a visual measure, or `Nothing due today` when total is 0. The measure is a `<progress>`-equivalent with an accessible name; the words carry the same information.
+- All tasks, Today, Upcoming and list views: today's date (`formatLong`) and today's progress from `progressToday`: `3 of 6 done today` with a visual measure (the day rule in `DESIGN.md`), or `Nothing due today` when total is 0. The measure is hidden from assistive technology; the words are real text and carry the same information.
 - All tasks and list views: a sort button whose accessible name is `Sort: My order` (it shows the current choice) opening a menu of `menuitemradio` items `My order`, `Due date`, `Priority`. The choice is remembered per view (All tasks, and each list separately).
 - Completed: the number of completed tasks and a `Delete completed tasks` button (acts at once, toast `Deleted 23 completed tasks` with `Undo`).
 
@@ -137,7 +137,8 @@ A `<form>` with the accessible name `New task` holding one single-line field: ac
 - An empty or whitespace-only title adds nothing.
 - Escape blurs the field and keeps the text.
 - While the store is `connecting` or `loading`, and when `problem` is `lost`, the field is disabled; while loading its placeholder is `Loading your tasks…`.
-- A hint `Enter to add` is visible while the field has text.
+- A hint `Enter to add` is visible while the field has text. While the field is empty, the hint `Type a date, !priority or #list` is shown instead where there is room.
+- Chips, the three pick buttons, the hint and `Add task` share one line under the field, which is shown while the field has focus or text (see `DESIGN.md`). A pick button is shown only while its value is not set; once set, the chip stands in its place.
 
 ## Task rows
 
@@ -204,7 +205,7 @@ One implementation. Opens next to its anchor and stays inside the window (flips 
 
 ## Toasts, undo and announcements
 
-- One toast at a time, at the bottom of the window. It stays 6 seconds; the countdown pauses while the pointer is over it or focus is inside it. A new toast replaces the old one. It never covers the add-task field or takes focus.
+- One toast at a time, at the bottom of the window (above the index bar on small screens). It stays 6 seconds; the countdown pauses while the pointer is over it or focus is inside it. A new toast replaces the old one. It never covers the add-task field or takes focus.
 - Titles quoted inside toasts and announcements are shortened to 40 characters followed by `…`.
 - Undo is offered for: completing and un-completing, deleting a task, deleting a list, deleting completed tasks, removing starter tasks. Each undo restores exactly what its action changed and nothing else. `Ctrl+Z` / `Cmd+Z` outside a text field performs the most recent undo that has not been used yet (the last 20 are kept, even after their toast has gone). Using an undo closes its toast and announces `Undone`.
 - Announcements for screen readers go through one visually hidden `aria-live="polite"` region that is in the page from the start (the toast's text is announced through it too, so the toast itself needs no live role): added (`Added “<title>”`), completed, deleted, moved (`Moved to position 3 of 8`), undone, and view changes (`Today, 3 tasks`). Write the same text twice in a row by clearing the region first, so that it is announced again.
@@ -226,7 +227,7 @@ The "focused task" is the row that contains keyboard focus. Rows are not focusab
 | Keys | Action |
 |------|--------|
 | `N` | Focus the add-task field (from Completed or Search: go to All tasks first) |
-| `/` | Focus search (opening the navigation drawer first on a small screen) |
+| `/` | Focus search |
 | `1` `2` `3` `4` | All tasks, Today, Upcoming, Completed |
 | `ArrowDown` / `J`, `ArrowUp` / `K` | Move focus to the next / previous task |
 | `Enter` | Open the focused task |
@@ -235,7 +236,7 @@ The "focused task" is the row that contains keyboard focus. Rows are not focusab
 | `Alt+ArrowUp`, `Alt+ArrowDown` | Move the focused task up / down |
 | `Ctrl+Z` / `Cmd+Z` | Undo |
 | `?` | Show keyboard shortcuts |
-| `Escape` | Close what is open, innermost first: a menu or popover, then the editor, then the navigation drawer, then a search (clearing it); in the add-task field it leaves the field |
+| `Escape` | Close what is open, innermost first: a menu or popover, then the editor, then the lists panel, then a search (clearing it); in the add-task field it leaves the field |
 
 The help dialog is a native `<dialog>` opened with `showModal()`, listing these, with a `Close` button; focus returns to where it was.
 
