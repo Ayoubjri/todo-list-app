@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>To-do list</title>
+<meta name="claude:search" content="A personal to-do list for capturing tasks, giving them due dates, priorities and lists, and ticking them off. Tasks can be typed with shorthand such as “friday !high #work”, edited in place, reordered by dragging and searched, with views for today, upcoming and completed work. A calm single-screen app with light and dark themes. Also called a task list, task manager, to-do app or checklist.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Encode+Sans:wdth,wght@75..100,400..700&display=swap">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body data-phase="connecting">
+
+<!-- docs/CLASSES.md is the reference for everything in this file: slots, actions, state attributes, templates. -->
+
+<button class="skip" type="button" id="skip" data-action="skip">Skip to tasks</button>
+
+<div class="app">
+
+  <!-- Navigation: a sidebar from 900px; below that a search strip, an index bar and a lists panel -->
+  <nav class="nav" id="nav" aria-label="Views and lists">
+
+    <form class="search" role="search" data-form="search" novalidate>
+      <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+      <input class="search__input" id="search" type="search" placeholder="Search" aria-label="Search" maxlength="200" autocomplete="off" enterkeyhint="search">
+      <kbd class="kbd search__key" aria-hidden="true">/</kbd>
+      <button class="search__clear" type="button" id="search-clear" data-action="clear-search" aria-label="Clear search"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+    </form>
+
+    <ul class="nav__views">
+      <li><a class="nav__item" href="#all" data-view="all" aria-current="page"><span class="nav__label">All tasks</span><span class="nav__count"><span data-slot="count"></span><span class="vh"> open</span></span></a></li>
+      <li><a class="nav__item" href="#today" data-view="today"><span class="nav__label">Today</span><span class="nav__count"><span data-slot="count"></span><span class="vh"> open</span></span></a></li>
+      <li><a class="nav__item" href="#upcoming" data-view="upcoming"><span class="nav__label">Upcoming</span><span class="nav__count"><span data-slot="count"></span><span class="vh"> open</span></span></a></li>
+      <li><a class="nav__item" href="#completed" data-view="completed"><span class="nav__label">Completed</span><svg class="icon nav__glyph" aria-hidden="true"><use href="#i-check"></use></svg></a></li>
+    </ul>
+
+    <button class="nav__item nav__more" type="button" id="lists-button" data-action="toggle-lists" aria-expanded="false" aria-controls="lists-panel">
+      <span class="nav__label">Lists</span>
+      <span class="nav__glyph nav__tabs" aria-hidden="true" data-slot="list-tabs"><span class="tab"></span><span class="tab"></span><span class="tab"></span><span class="tab"></span></span>
+    </button>
+
+    <div class="nav__scrim" data-action="close-lists"></div>
+
+    <div class="nav__panel" id="lists-panel">
+      <ul class="nav__lists" aria-label="Lists" data-slot="lists"></ul>
+      <div class="nav__row" data-slot="new-list">
+        <button class="nav__item" type="button" id="new-list" data-action="new-list"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span class="nav__label">New list</span></button>
+      </div>
+      <button class="nav__item nav__foot" type="button" id="shortcuts-button" data-action="show-shortcuts" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#i-keys"></use></svg><span class="nav__label">Keyboard shortcuts</span><kbd class="kbd nav__key" aria-hidden="true">?</kbd></button>
+      <p class="nav__item status" data-slot="status">
+        <svg class="icon status__icon" data-for="saved" aria-hidden="true"><use href="#i-saved"></use></svg>
+        <svg class="icon status__icon" data-for="saving" aria-hidden="true"><use href="#i-saving"></use></svg>
+        <svg class="icon status__icon" data-for="unsaved" aria-hidden="true"><use href="#i-unsaved"></use></svg>
+        <span class="nav__label" data-slot="status-text"></span>
+      </p>
+    </div>
+
+  </nav>
+
+  <main class="main" id="main" tabindex="-1">
+    <div class="sheet">
+      <div class="page">
+
+        <header class="head">
+          <h1 class="head__title" data-slot="title" dir="auto">All tasks</h1>
+          <p class="head__day"><time data-slot="date"></time><span data-slot="completed-count" hidden></span></p>
+          <div class="head__tools">
+            <button class="btn" data-variant="quiet" data-size="small" type="button" id="sort" data-action="sort" aria-haspopup="menu" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-sort"></use></svg><span><span class="vh">Sort: </span><span data-slot="sort">My order</span></span></button>
+            <button class="btn" data-variant="quiet" data-size="small" type="button" id="delete-completed" data-action="delete-completed" hidden>Delete completed tasks</button>
+          </div>
+        </header>
+
+        <div class="banners" data-slot="banners"></div>
+
+        <!-- The day rule: the measure is decoration; the reading is the same information as text -->
+        <div class="dayrule" data-slot="dayrule">
+          <div class="dayrule__measure" aria-hidden="true">
+            <div class="dayrule__scale" data-slot="divisions"></div>
+            <span class="dayrule__ink"></span>
+            <span class="dayrule__index"></span>
+          </div>
+          <p class="dayrule__reading" data-slot="progress"></p>
+        </div>
+
+        <form class="composer" id="composer" aria-label="New task" data-form="composer" novalidate autocomplete="off">
+          <label class="composer__mark" for="new-task"><svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg><span class="vh">Add a task</span></label>
+          <input class="composer__input" id="new-task" type="text" placeholder="Add a task" dir="auto" maxlength="600" enterkeyhint="done" autocomplete="off" aria-describedby="new-task-hint" disabled>
+          <p class="composer__hint" id="new-task-hint">Type a date, !priority or #list</p>
+          <div class="composer__more">
+            <div class="composer__chips" data-slot="chips"></div>
+            <button class="pick" type="button" id="pick-due" data-action="pick-due" aria-haspopup="dialog" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg>Due date</button>
+            <button class="pick" type="button" id="pick-priority" data-action="pick-priority" aria-haspopup="menu" aria-expanded="false"><span class="tally" aria-hidden="true"><span class="tally__stroke"></span><span class="tally__stroke"></span><span class="tally__stroke"></span></span>Priority</button>
+            <button class="pick" type="button" id="pick-list" data-action="pick-list" aria-haspopup="menu" aria-expanded="false" data-color="none"><span class="tab" aria-hidden="true"></span>List</button>
+            <div class="composer__end">
+              <p class="composer__enter"><kbd class="kbd">Enter</kbd> to add</p>
+              <button class="btn" data-variant="outline" data-size="small" type="submit" id="add-task" disabled>Add task</button>
+            </div>
+          </div>
+        </form>
+
+        <ul class="tasks" id="tasks" aria-label="Tasks" aria-busy="true" data-slot="tasks"></ul>
+
+        <div class="loading" aria-hidden="true" data-slot="loading">
+          <div class="ghost"><span class="ghost__box"></span><span class="ghost__bar"></span></div>
+          <div class="ghost"><span class="ghost__box"></span><span class="ghost__bar"></span></div>
+          <div class="ghost"><span class="ghost__box"></span><span class="ghost__bar"></span></div>
+          <div class="ghost"><span class="ghost__box"></span><span class="ghost__bar"></span></div>
+          <div class="ghost"><span class="ghost__box"></span><span class="ghost__bar"></span></div>
+          <div class="ghost"><span class="ghost__box"></span><span class="ghost__bar"></span></div>
+        </div>
+
+        <div data-slot="empty"></div>
+        <div data-slot="more"></div>
+
+      </div>
+    </div>
+  </main>
+
+  <div class="toasts" data-slot="toasts"></div>
+
+</div>
+
+<!-- Menus and the date popover are cloned into this layer -->
+<div class="layer" data-slot="layer"></div>
+
+<!-- Every announcement for screen readers goes through this one region -->
+<div class="vh" aria-live="polite" data-slot="announcer"></div>
+
+<dialog class="dialog" id="shortcuts" aria-labelledby="shortcuts-title">
+  <div class="dialog__head">
+    <h2 class="dialog__title" id="shortcuts-title">Keyboard shortcuts</h2>
+    <button class="btn" data-variant="quiet" data-size="small" type="button" id="shortcuts-close" data-action="close-shortcuts">Close</button>
+  </div>
+  <div class="dialog__body">
+    <table class="keys">
+      <thead class="vh">
+        <tr><th scope="col">Action</th><th scope="col">Keys</th></tr>
+      </thead>
+      <tbody>
+        <tr class="keys__row"><th class="keys__action" scope="row">New task</th><td class="keys__keys"><kbd class="kbd">N</kbd></td></tr>
+        <tr class="keys__row"><th class="keys__action" scope="row">Search</th><td class="keys__keys"><kbd class="kbd">/</kbd></td></tr>
+        <tr class="keys__row"><th class="keys__action" scope="row">Go to All tasks, Today, Upcoming, Completed</th><td class="keys__keys"><kbd class="kbd">1</kbd> <kbd class="kbd">2</kbd> <kbd class="kbd">3</kbd> <kbd class="kbd">4</kbd></td></tr>
+        <tr class="keys__row"><th class="keys__action" scope="row">Next task, previous task</th><td class="keys__keys"><kbd class="kbd"><span aria-hidden="true">↓</span><span class="vh">Down arrow</span></kbd> or <kbd class="kbd">J</kbd>, <kbd class="kbd"><span aria-hidden="true">↑</span><span class="vh">Up arrow</span></kbd> or <kbd class="kbd">K</kbd></td></tr>
+        <tr class="keys__row"><th class="keys__action" scope="row">Open task</th><td class="keys__keys"><kbd class="kbd">Enter</kbd></td></tr>
+        <tr class="keys__row"><th class="keys__action" scope="row">Complete task</th><td class="keys__keys"><kbd class="kbd">X</kbd> or <kbd class="kbd">Space</kbd> on the checkbox</td></tr>
+        <tr class="keys__row"><th class="keys__action" scope="row">Delete task</th><td class="keys__keys"><kbd class="kbd">Delete</kbd> or <kbd class="kbd">Backspace</kbd></td></tr>
+        <tr class="keys__row"><th class="keys__action" scope="row">Move task up, move task down</th><td class="keys__keys"><kbd class="kbd">Alt</kbd> <kbd class="kbd"><span aria-hidden="true">↑</span><span class="vh">Up arrow</span></kbd>, <kbd class="kbd">Alt</kbd> <kbd class="kbd"><span aria-hidden="true">↓</span><span class="vh">Down arrow</span></kbd></td></tr>
+        <tr class="keys__row"><th class="keys__action" scope="row">Undo</th><td class="keys__keys"><kbd class="kbd">Ctrl</kbd> <kbd class="kbd">Z</kbd> or <kbd class="kbd">Cmd</kbd> <kbd class="kbd">Z</kbd></td></tr>
+        <tr class="keys__row"><th class="keys__action" scope="row">Keyboard shortcuts</th><td class="keys__keys"><kbd class="kbd">?</kbd></td></tr>
+        <tr class="keys__row"><th class="keys__action" scope="row">Close or go back</th><td class="keys__keys"><kbd class="kbd">Escape</kbd></td></tr>
+      </tbody>
+    </table>
+  </div>
+</dialog>
+
+<!-- Icons: one 16px grid, one 1.5px stroke, round caps, no fills. Use: <svg class="icon" aria-hidden="true"><use href="#i-name"></use></svg> -->
+<svg hidden width="0" height="0" aria-hidden="true" focusable="false">
+  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25"/><path d="M10.25 10.25 13.5 13.5"/></symbol>
+  <symbol id="i-keys" viewBox="0 0 16 16"><rect x="1.75" y="3.75" width="12.5" height="8.5" rx="1.5"/><path d="M4.5 6.75h1M7.5 6.75h1M10.5 6.75h1M5.25 9.5h5.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3.25v9.5M3.25 8h9.5"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 16 16"><path d="M5 12.75v-9.5M2.75 5.5 5 3.25 7.25 5.5M11 3.25v9.5M8.75 10.5 11 12.75l2.25-2.25"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4.25 6.25 8 10l3.75-3.75"/></symbol>
+  <symbol id="i-chevron-left" viewBox="0 0 16 16"><path d="M9.75 4.25 6 8l3.75 3.75"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 16 16"><path d="M6.25 4.25 10 8l-3.75 3.75"/></symbol>
+  <symbol id="i-grip" viewBox="0 0 16 16"><circle cx="6" cy="4" r=".25"/><circle cx="10" cy="4" r=".25"/><circle cx="6" cy="8" r=".25"/><circle cx="10" cy="8" r=".25"/><circle cx="6" cy="12" r=".25"/><circle cx="10" cy="12" r=".25"/></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".25"/><circle cx="8" cy="8" r=".25"/><circle cx="12.5" cy="8" r=".25"/></symbol>
+  <symbol id="i-notes" viewBox="0 0 16 16"><path d="M3 4.75h10M3 8h10M3 11.25h6"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 16 16"><rect x="2.25" y="3.25" width="11.5" height="10.5" rx="1.5"/><path d="M2.25 6.75h11.5M5.5 1.75v3M10.5 1.75v3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3.25 8.5 6.25 11.5 12.75 4.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></symbol>
+  <symbol id="i-saved" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M5.5 8.25 7.25 10l3.25-3.75"/></symbol>
+  <symbol id="i-saving" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75" stroke-dasharray="2.6 3.42"/></symbol>
+  <symbol id="i-unsaved" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.75"/><path d="M8 5v3.25M8 10.9h.01"/></symbol>
+</svg>
+
+<!-- ======================================================================
+     Templates. JavaScript clones them and fills the data-slot elements
+     through textContent and attributes. Ids in templates are stems: add
+     "-" and the task or list id (or the chip kind) when cloning.
+     ====================================================================== -->
+
+<!-- A division of the day rule -->
+<template id="tpl-division"><span class="dayrule__division"></span></template>
+
+<!-- A list in the navigation -->
+<template id="tpl-nav-list">
+  <li class="nav__row">
+    <a class="nav__item" href="#all" data-slot="link"><span class="tab" aria-hidden="true"></span><span class="nav__label" data-slot="name" dir="auto"></span><span class="nav__count"><span data-slot="count"></span><span class="vh"> open</span></span></a>
+    <button class="nav__options" type="button" id="list-options" data-action="list-options" aria-haspopup="menu" aria-expanded="false" aria-label="List options"><svg class="icon" aria-hidden="true"><use href="#i-more"></use></svg></button>
+  </li>
+</template>
+
+<!-- The in-place name field: New list, Rename, and New list… inside the list menu -->
+<template id="tpl-list-name">
+  <form class="namefield" data-form="list-name" novalidate autocomplete="off">
+    <span class="tab" aria-hidden="true"></span>
+    <input class="namefield__input" id="list-name" type="text" aria-label="List name" maxlength="40" dir="auto" autocomplete="off" enterkeyhint="done">
+  </form>
+</template>
+
+<!-- A banner above the add-task field, and one of its action buttons -->
+<template id="tpl-banner">
+  <div class="banner">
+    <p class="banner__text" data-slot="text"></p>
+    <div class="banner__actions" data-slot="actions"></div>
+  </div>
+</template>
+<template id="tpl-banner-action"><button class="btn" data-variant="text" data-size="small" type="button" data-action="banner-action"></button></template>
+
+<!-- A chip on the add-task field's second line: data-kind is due, priority or list -->
+<template id="tpl-chip">
+  <span class="chip">
+    <svg class="icon chip__mark" data-for="due" aria-hidden="true"><use href="#i-calendar"></use></svg>
+    <span class="tally chip__mark" data-for="priority" aria-hidden="true"><span class="tally__stroke"></span><span class="tally__stroke"></span><span class="tally__stroke"></span></span>
+    <span class="chip__mark" data-for="list" aria-hidden="true"><span class="tab"></span></span>
+    <span class="chip__label"><span class="vh" data-slot="kind"></span><span data-slot="label" dir="auto"></span></span>
+    <button class="chip__remove" type="button" id="chip-remove" data-action="remove-chip"><svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg></button>
+  </span>
+</template>
+
+<!-- A section heading inside the task list (Today and Upcoming) -->
+<template id="tpl-section">
+  <li class="tasks__section"><h2 class="section"><span data-slot="name"></span><span class="section__date" data-slot="date"></span></h2></li>
+</template>
+
+<!-- A task row -->
+<template id="tpl-task">
+  <li class="task">
+    <button class="task__grip" type="button" id="task-grip" data-action="drag"><svg class="icon" aria-hidden="true"><use href="#i-grip"></use></svg></button>
+    <label class="task__check"><input class="check" type="checkbox" id="task-done" data-action="toggle"></label>
+    <button class="task__title" type="button" id="task-open" data-action="open" aria-expanded="false"><span class="task__text" data-slot="title" dir="auto"></span><span class="task__notes">&nbsp;<svg class="icon" aria-hidden="true"><use href="#i-notes"></use></svg></span></button>
+    <span class="task__meta">
+      <span class="vh task__noted">Has notes </span>
+      <span class="task__list" data-slot="list" hidden><span class="tab" aria-hidden="true"></span><span data-slot="list-name" dir="auto"></span></span>
+      <span class="task__priority" data-slot="priority" hidden><span class="tally" aria-hidden="true"><span class="tally__stroke"></span><span class="tally__stroke"></span><span class="tally__stroke"></span></span><span><span data-slot="priority-label"></span><span class="vh"> priority</span></span></span>
+      <span class="task__due" data-slot="due" hidden><span class="task__flag">Overdue </span><time data-slot="due-label"></time></span>
+    </span>
+  </li>
+</template>
+
+<!-- The editor a row opens into; only one exists at a time, so its ids are used as they are -->
+<template id="tpl-editor">
+  <div class="editor" role="group" aria-label="Edit task">
+    <label class="vh" for="edit-title">Title</label>
+    <textarea class="editor__title" id="edit-title" rows="1" maxlength="500" dir="auto" autocomplete="off" enterkeyhint="done"></textarea>
+    <div class="editor__body">
+      <div class="editor__fold">
+        <label class="vh" for="edit-notes">Notes</label>
+        <textarea class="editor__notes" id="edit-notes" rows="1" placeholder="Notes" maxlength="5000" dir="auto" autocomplete="off"></textarea>
+        <div class="editor__controls">
+          <div class="editor__field">
+            <span class="editor__label" aria-hidden="true">Due date</span>
+            <button class="picker" type="button" id="edit-due" data-action="pick-due" aria-haspopup="dialog" aria-expanded="false"><svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg><span class="picker__value" data-slot="due">No due date</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+          </div>
+          <div class="editor__field" role="radiogroup" aria-labelledby="edit-priority-label">
+            <span class="editor__label" id="edit-priority-label">Priority</span>
+            <span class="seg">
+              <input class="seg__input" type="radio" name="edit-priority" id="edit-priority-0" value="0"><label class="seg__option" for="edit-priority-0">None</label>
+              <input class="seg__input" type="radio" name="edit-priority" id="edit-priority-1" value="1"><label class="seg__option" for="edit-priority-1">Low</label>
+              <input class="seg__input" type="radio" name="edit-priority" id="edit-priority-2" value="2"><label class="seg__option" for="edit-priority-2">Medium</label>
+              <input class="seg__input" type="radio" name="edit-priority" id="edit-priority-3" value="3"><label class="seg__option" for="edit-priority-3">High</label>
+            </span>
+          </div>
+          <div class="editor__field">
+            <span class="editor__label" aria-hidden="true">List</span>
+            <button class="picker" type="button" id="edit-list" data-action="pick-list" aria-haspopup="menu" aria-expanded="false"><span class="tab" aria-hidden="true"></span><span class="picker__value" data-slot="list" dir="auto">No list</span><svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg></button>
+          </div>
+          <div class="editor__actions">
+            <button class="btn" data-variant="quiet" type="button" id="edit-delete" data-action="delete-task">Delete task</button>
+            <button class="btn" data-variant="primary" type="button" id="edit-done" data-action="close-editor">Done</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<!-- A menu and its items -->
+<template id="tpl-menu"><div class="pop menu" role="menu" tabindex="-1"></div></template>
+<template id="tpl-menu-item">
+  <button class="menu__item" type="button" role="menuitem" tabindex="-1"><span class="menu__label"><span class="menu__text" data-slot="label"></span></span></button>
+</template>
+<template id="tpl-menu-radio">
+  <button class="menu__item" type="button" role="menuitemradio" aria-checked="false" tabindex="-1"><svg class="icon menu__tick" aria-hidden="true"><use href="#i-check"></use></svg><span class="menu__label"><span class="tab" aria-hidden="true"></span><span class="tally" aria-hidden="true"><span class="tally__stroke"></span><span class="tally__stroke"></span><span class="tally__stroke"></span></span><span class="menu__text" data-slot="label" dir="auto"></span></span></button>
+</template>
+<template id="tpl-menu-colors">
+  <div class="menu__colors" role="group" aria-label="Colour">
+    <button class="swatch" type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-color="gray" aria-label="Gray"><span class="swatch__tab"></span></button>
+    <button class="swatch" type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-color="red" aria-label="Red"><span class="swatch__tab"></span></button>
+    <button class="swatch" type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-color="orange" aria-label="Orange"><span class="swatch__tab"></span></button>
+    <button class="swatch" type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-color="yellow" aria-label="Yellow"><span class="swatch__tab"></span></button>
+    <button class="swatch" type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-color="green" aria-label="Green"><span class="swatch__tab"></span></button>
+    <button class="swatch" type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-color="teal" aria-label="Teal"><span class="swatch__tab"></span></button>
+    <button class="swatch" type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-color="blue" aria-label="Blue"><span class="swatch__tab"></span></button>
+    <button class="swatch" type="button" role="menuitemradio" aria-checked="false" tabindex="-1" data-color="purple" aria-label="Purple"><span class="swatch__tab"></span></button>
+  </div>
+</template>
+<template id="tpl-menu-separator"><div class="menu__sep" role="separator"></div></template>
+
+<!-- The date popover: quick choices, then one month. All 42 day buttons exist; JavaScript fills and hides them -->
+<template id="tpl-datepop">
+  <div class="pop datepop" role="dialog" aria-label="Due date" tabindex="-1">
+    <button class="datepop__choice" type="button" data-action="pick-date" data-choice="today">Today<span class="datepop__hint" data-slot="hint"></span></button>
+    <button class="datepop__choice" type="button" data-action="pick-date" data-choice="tomorrow">Tomorrow<span class="datepop__hint" data-slot="hint"></span></button>
+    <button class="datepop__choice" type="button" data-action="pick-date" data-choice="next-week">Next week<span class="datepop__hint" data-slot="hint"></span></button>
+    <button class="datepop__choice" type="button" data-action="pick-date" data-choice="none">No date</button>
+    <div class="menu__sep" role="separator"></div>
+    <div class="cal">
+      <div class="cal__head">
+        <h2 class="cal__month" id="cal-month" aria-live="polite" data-slot="month"></h2>
+        <button class="cal__nav" type="button" id="cal-prev" data-action="prev-month" aria-label="Previous month"><svg class="icon" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button>
+        <button class="cal__nav" type="button" id="cal-next" data-action="next-month" aria-label="Next month"><svg class="icon" aria-hidden="true"><use href="#i-chevron-right"></use></svg></button>
+      </div>
+      <table class="cal__grid" role="grid" aria-labelledby="cal-month">
+          <thead>
+            <tr>
+              <th class="cal__weekday" scope="col" abbr="Monday"><span aria-hidden="true">M</span><span class="vh">Monday</span></th>
+              <th class="cal__weekday" scope="col" abbr="Tuesday"><span aria-hidden="true">T</span><span class="vh">Tuesday</span></th>
+              <th class="cal__weekday" scope="col" abbr="Wednesday"><span aria-hidden="true">W</span><span class="vh">Wednesday</span></th>
+              <th class="cal__weekday" scope="col" abbr="Thursday"><span aria-hidden="true">T</span><span class="vh">Thursday</span></th>
+              <th class="cal__weekday" scope="col" abbr="Friday"><span aria-hidden="true">F</span><span class="vh">Friday</span></th>
+              <th class="cal__weekday" scope="col" abbr="Saturday"><span aria-hidden="true">S</span><span class="vh">Saturday</span></th>
+              <th class="cal__weekday" scope="col" abbr="Sunday"><span aria-hidden="true">S</span><span class="vh">Sunday</span></th>
+            </tr>
+          </thead>
+          <tbody data-slot="weeks">
+            <tr>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+            </tr>
+            <tr>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+            </tr>
+            <tr>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+            </tr>
+            <tr>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+            </tr>
+            <tr>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+            </tr>
+            <tr>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+              <td class="cal__cell"><button class="cal__day" type="button" tabindex="-1" data-action="pick-day" hidden></button></td>
+            </tr>
+          </tbody>
+      </table>
+    </div>
+  </div>
+</template>
+
+<!-- A toast; the action button is hidden for a plain message -->
+<template id="tpl-toast">
+  <div class="toast"><p class="toast__text" data-slot="text"></p><button class="toast__action" type="button" id="toast-action" data-action="undo" hidden>Undo</button></div>
+</template>
+
+<!-- An empty state; the second line is hidden when a view has only one -->
+<template id="tpl-empty">
+  <div class="empty"><p class="empty__title" data-slot="title"></p><p class="empty__text" data-slot="text" hidden></p></div>
+</template>
+
+<!-- A placeholder row while tasks load -->
+<template id="tpl-loading-row">
+  <div class="ghost"><span class="ghost__box"></span><span class="ghost__bar"></span></div>
+</template>
+
+<!-- The button under the first 200 rows -->
+<template id="tpl-show-more">
+  <div class="more"><button class="btn" data-variant="text" data-size="small" type="button" id="show-more" data-action="show-more">Show more</button></div>
+</template>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -238,7 +238,7 @@ export function listBody(list) {
  */
 export function sampleTasks({ today, tomorrow, now }) {
   const starters = [
-    { title: 'Tick the circle to complete a task', due: today },
+    { title: 'Tick the box to complete a task', due: today },
     {
       title: 'Open a task to add notes, a due date or a priority',
       notes: 'Notes hold the details: a link, a phone number, the thing you will need when you get to it.',

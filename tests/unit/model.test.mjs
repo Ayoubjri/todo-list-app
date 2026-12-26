@@ -409,7 +409,7 @@ test('listBody is the list without its id, and reads back as the same list', () 
 test('sampleTasks returns the six starter tasks in order, with ids sample-1 to sample-6', () => {
   const blank = { notes: '', done: false, doneAt: null, due: null, priority: 0, listId: null, createdAt: NOW, updatedAt: NOW, sample: true };
   assert.deepEqual(sampleTasks({ today: '2026-03-12', tomorrow: '2026-03-13', now: NOW }), [
-    { ...blank, id: 'sample-1', title: 'Tick the circle to complete a task', due: '2026-03-12', order: 1 },
+    { ...blank, id: 'sample-1', title: 'Tick the box to complete a task', due: '2026-03-12', order: 1 },
     {
       ...blank,
       id: 'sample-2',

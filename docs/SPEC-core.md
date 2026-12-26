@@ -178,7 +178,7 @@ export function sampleTasks(when)
 ```
 
 Starter tasks, in this order (order values 1..6):
-1. `Tick the circle to complete a task`, due today
+1. `Tick the box to complete a task`, due today
 2. `Open a task to add notes, a due date or a priority`, due today, priority 2, notes `Notes hold the details: a link, a phone number, the thing you will need when you get to it.`
 3. `Add tasks with shorthand, like: Pay rent friday !high #home`, due tomorrow, priority 3
 4. `Drag the handle to put tasks in your own order`, no due date

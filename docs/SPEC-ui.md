@@ -56,7 +56,7 @@ Small modules with one job each, wired together in `app.js`. Keep to this shape 
 - **Rendering is incremental.** `render` is scheduled at most once per animation frame. Rows are keyed by task id and patched in place; text is written only when it changed (compare before assigning). Unchanged tasks keep their object identity in the store's state, so `previousTask === task` means the row needs no work.
 - **Markup comes from `<template>` elements in `index.html`** (cloned, then filled through `textContent` and attributes), or from the `dom.js` element builder. Never from HTML strings.
 - Every module starts with a short comment saying what it owns and listing its exports. JSDoc on exports.
-- `document.body.dataset.phase` always equals the store's `phase` (`connecting`, `loading`, `ready`), and `document.body.dataset.mode` its `mode`. Styles and tests rely on it.
+- `document.body.dataset.phase` always equals the store's `phase` (`connecting`, `loading`, `ready`), and `document.body.dataset.mode` its `mode` (absent while it is null). Styles and tests rely on it.
 
 ## Tests
 
@@ -90,17 +90,20 @@ Rendering is a function of (store state, interface state). The task list reconci
 ## Navigation
 
 - Views: `All tasks`, `Today`, `Upcoming`, `Completed`. Each shows its count of open tasks except Completed. The current one has `aria-current="page"`.
-- Lists: colour mark, name (`dir="auto"`), count of open tasks. A `List options` button on each (visible on hover and focus, always visible on touch layouts) opens a menu: `Rename`, a row of colour choices (radio group over `LIST_COLORS`), `Delete list`.
+- Lists: colour mark, name (`dir="auto"`), count of open tasks. An options button on each, with the accessible name `List options for “Work”` (visible on hover and focus, always visible on touch layouts), opens a menu: `Rename`, a row of colour choices (radio group over `LIST_COLORS`), `Delete list`.
 - `New list` turns into a text field in place (accessible name `List name`, `maxlength` 40). Enter, or leaving the field with a name in it, creates the list (the next colour in `LIST_COLORS` not yet in use) and opens it; Escape or an empty name cancels. A name that matches an existing list (`store.addList` then returns that list's id) just opens that list.
 - Rename edits the name in place in the same way: Enter or leaving the field saves, Escape cancels, an empty name keeps the old one.
 - Deleting a list keeps its tasks (they lose their list). It happens at once with a toast `Deleted list “Work”` and `Undo`.
-- Search field with placeholder `Search`. Typing shows results live (after a 120 ms pause) as a temporary view; clearing the field or Escape returns to the view the person was in.
+- Search field with placeholder `Search`. Typing shows results live (after a 120 ms pause) as a temporary view; clearing the field or Escape returns to the view the person was in. While the field has text it holds a `Clear search` button, which empties it and keeps focus in it.
 - `Keyboard shortcuts` button opens the help dialog.
 - Status line, from the store's `mode`, `saving` and `problem`:
   - account: `Saved to your account`, or `Saving…` while `saving` is true for longer than 400 ms
   - browser, no host: `Saved in this browser`
   - browser with problem `unreachable` or `view-only`: `Saved in this browser only`
   - memory: `Not saved`
+
+  The status element also takes `data-status` for its icon: `account`, `saving`, `browser`, `browser-only` or `memory`, in the same order as the texts above.
+- The first control in the page is a `Skip to tasks` button, visible only while it has focus. It moves focus to the add-task field, or to the main region in views that have no add-task field.
 - Below 900px the same `nav` is laid out in three pieces. The search field is a strip across the top of the window. The four views are an index bar fixed at the bottom, each with its count, followed by a `Lists` button (`aria-expanded`, `aria-controls`). That button opens the lists panel above the bar: the lists with their options, `New list`, `Keyboard shortcuts` and the status line. Opening the panel moves focus to its first control; Escape, a tap outside it, or choosing a list closes it, and focus returns to the `Lists` button. While closed the panel is `inert`; while open, everything outside the navigation is `inert`. While a list is the current view the `Lists` button is marked `data-current`. Follow the width with `matchMedia` so that widening the window puts everything back in the sidebar, never inert.
 
 ## Main header
@@ -138,7 +141,7 @@ A `<form>` with the accessible name `New task` holding one single-line field: ac
 - Escape blurs the field and keeps the text.
 - While the store is `connecting` or `loading`, and when `problem` is `lost`, the field is disabled; while loading its placeholder is `Loading your tasks…`.
 - A hint `Enter to add` is visible while the field has text. While the field is empty, the hint `Type a date, !priority or #list` is shown instead where there is room.
-- Chips, the three pick buttons, the hint and `Add task` share one line under the field, which is shown while the field has focus or text (see `DESIGN.md`). A pick button is shown only while its value is not set; once set, the chip stands in its place.
+- Chips, the three pick buttons, the hint and `Add task` share one line under the field, which is shown while the field has focus or text (see `DESIGN.md`). Chips come first, then the pick buttons. A pick button is shown only while its value is not set.
 
 ## Task rows
 
@@ -147,7 +150,7 @@ Each row is a list item in a `<ul>`:
 - Drag handle button (My order in All tasks and list views only; visible on hover and focus, always visible on touch layouts): `Reorder “<title>”`.
 - Checkbox: a real `<input type="checkbox">` with a visually styled mark. Its accessible name is `Complete “<title>”` in every view and state; whether the task is done is the checkbox's checked state, not its name.
 - Title (`dir="auto"`), as a button that opens the editor. Its visible text is the title and its accessible name is `Edit “<title>”`. Long titles wrap; nothing is truncated.
-- Due date: `formatDue` label, with the tone as a class (`overdue`, `today`, `soon`, `later`). Overdue and today differ in more than colour (an icon or shape).
+- Due date: `formatDue` label, with the tone in `data-tone` (`overdue`, `today`, `soon`, `later`). Overdue and today differ in more than colour (an icon or shape).
 - Priority marker for 1 to 3, distinguishable without colour, with accessible text (`High priority`).
 - List tag (colour mark and name), except in that list's own view.
 - A notes indicator when notes are not empty (`Has notes`).
@@ -238,7 +241,7 @@ The "focused task" is the row that contains keyboard focus. Rows are not focusab
 | `?` | Show keyboard shortcuts |
 | `Escape` | Close what is open, innermost first: a menu or popover, then the editor, then the lists panel, then a search (clearing it); in the add-task field it leaves the field |
 
-The help dialog is a native `<dialog>` opened with `showModal()`, listing these, with a `Close` button; focus returns to where it was.
+The help dialog is a native `<dialog>` opened with `showModal()`, with a `Close` button; focus returns to where it was. It lists the same keys with short labels: `New task`, `Search`, `Go to All tasks, Today, Upcoming, Completed`, `Next task, previous task`, `Open task`, `Complete task`, `Delete task`, `Move task up, move task down`, `Undo`, `Keyboard shortcuts`, `Close or go back`. Keys are drawn as key caps; the arrow keys are arrow glyphs with the hidden names `Down arrow` and `Up arrow`.
 
 ## Time
 
