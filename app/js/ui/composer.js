@@ -1,10 +1,12 @@
 /**
- * The add-task field: one single-line field, the chips for what its text and the view set
- * (due date, priority, list), and the `Add task` button.
+ * The add-task field: one single-line field, the chips for what its text, the view and the
+ * person's own picks set (due date, priority, list), the three pick buttons that set them by
+ * hand, and the `Add task` button.
  *
  * Owns `#composer` and everything inside it. The hints and the second line open and close in
  * the stylesheet (focus, `:placeholder-shown`); this module only holds the line open through
- * a press that began while it was open (`data-pressed`, see CLASSES.md).
+ * a press that began while it was open (`data-pressed`, see CLASSES.md), and while a menu or
+ * the calendar of one of its pick buttons is open (`data-open`).
  *
  * Exports:
  *   createComposer(root, actions)  →  { render(composer), focus() }
@@ -17,6 +19,8 @@
  *     text,          the draft's text
  *     chips: [{ kind: 'due'|'priority'|'list', label, priority?, color? }],   in that order
  *     canAdd,        the draft has a title
+ *     lists: [{ id, name, color }],   every list, for the `List` menu
+ *     today,         today's day key, for the calendar
  *   }
  *
  * The draft lives in app.js (text plus what was set aside), not here. Typing calls
@@ -25,11 +29,13 @@
  * label changes. The field's value is written only when it differs from the draft, which it
  * never does while the person types: nothing that arrives from storage touches the text.
  *
- * Not here yet (hidden through NOT_WIRED_YET in app.js): the pick buttons `#pick-due`,
- * `#pick-priority` and `#pick-list`. Whoever wires them adds branches to the delegated
- * `click` listener below, and `picked` to the draft.
+ * The pick buttons open the date popover or a menu (ui/popover.js) and call
+ * `actions.pickDraft(kind, value)` with the choice. A pick button shows only while its value
+ * is not set, that is, while no chip of its kind exists.
  */
+import { PRIORITIES } from '../model.js';
 import { cloneTemplate, control, focusOn, setAttr, setText, slot } from './dom.js';
+import { openDatePopover, openMenu } from './popover.js';
 
 /** What a screen reader hears before a chip's value, and the name of its remove button. */
 const CHIP_WORDS = {
@@ -50,6 +56,11 @@ export function createComposer(root, actions) {
   const chipsElement = slot(root, 'chips');
   /** @type {Map<string, { element: HTMLElement, label: HTMLElement }>} */
   const chips = new Map();
+  const picks = { due: control(root, 'pick-due'), priority: control(root, 'pick-priority'), list: control(root, 'pick-list') };
+  /** The model last drawn. */
+  let drawn = null;
+  /** The menu or calendar of a pick button while it is open: { handle }. */
+  let popover = null;
 
   // ---------------------------------------------------------------- events (delegated)
 
@@ -78,9 +89,48 @@ export function createComposer(root, actions) {
   });
 
   root.addEventListener('click', (event) => {
-    const chip = event.target.closest('[data-action="remove-chip"]')?.closest('[data-kind]');
-    if (chip) actions.removeChip(chip.dataset.kind);
+    const pressed = event.target.closest('[data-action]');
+    if (!pressed) return;
+    if (pressed.dataset.action === 'remove-chip') actions.removeChip(pressed.closest('[data-kind]').dataset.kind);
+    else if (pressed === picks.due) openPick((options) => openDatePopover(pressed, { ...options, today: drawn.today, onPick: (key) => actions.pickDraft('due', key) }));
+    else if (pressed === picks.priority) openPick((options) => openMenu(pressed, priorityItems(), { ...options, label: 'Priority' }));
+    else if (pressed === picks.list) openPick((options) => openMenu(pressed, listItems(), { ...options, label: 'List' }));
   });
+
+  /** The choices of the `Priority` menu. Nothing is set while the button shows, so `None` is the one checked. */
+  function priorityItems() {
+    return PRIORITIES.map(({ value, label }) => ({
+      type: 'radio',
+      label,
+      priority: value,
+      checked: value === 0,
+      onSelect: () => actions.pickDraft('priority', value === 0 ? null : value),
+    }));
+  }
+
+  /** The choices of the `List` menu: `No list`, then every list. */
+  function listItems() {
+    const choice = (id, label, color) => ({ type: 'radio', label, color, checked: id === null, onSelect: () => actions.pickDraft('list', id) });
+    return [choice(null, 'No list', 'none'), ...drawn.lists.map((list) => choice(list.id, list.name, list.color))];
+  }
+
+  /**
+   * Open a pick button's menu or calendar, holding the second line open under it: focus
+   * moves into the floating layer, and without the hold the line and its button would go.
+   * @param {(options: { onClose: () => void }) => object} open  opens it and returns its handle
+   */
+  function openPick(open) {
+    const mine = { handle: null };
+    popover = mine;
+    root.setAttribute('data-open', '');
+    mine.handle = open({
+      onClose: () => {
+        if (popover !== mine) return;
+        popover = null;
+        root.removeAttribute('data-open');
+      },
+    });
+  }
 
   // A press takes focus from the field before it is a click, and the second line would close
   // under it: the list below would move up between the press and the release, and the click
@@ -141,6 +191,9 @@ export function createComposer(root, actions) {
   return {
     /** @param {object} composer  the `composer` part of the view model (see the top of this file) */
     render(composer) {
+      drawn = composer;
+      // A menu must not outlive the button it hangs from.
+      if (popover !== null && (composer.hidden || composer.disabled)) popover.handle?.close();
       const active = root.contains(document.activeElement) ? document.activeElement : null;
 
       setAttr(root, 'hidden', composer.hidden);
@@ -149,9 +202,13 @@ export function createComposer(root, actions) {
       if (input.value !== composer.text) input.value = composer.text;
       if (addButton.disabled === composer.canAdd) addButton.disabled = !composer.canAdd;
       renderChips(composer.chips);
+      for (const [kind, button] of Object.entries(picks)) {
+        setAttr(button, 'hidden', composer.chips.some((chip) => chip.kind === kind));
+        if (button.disabled !== composer.disabled) button.disabled = composer.disabled;
+      }
 
-      // What held focus may just have gone: a chip, the button, the field itself, the whole form.
-      if (active && (root.hidden || !active.isConnected || active.disabled)) actions.focusAddTask();
+      // What held focus may just have gone: a chip, a pick button, the button, the field itself, the whole form.
+      if (active && (root.hidden || !active.isConnected || active.disabled || active.hidden)) actions.focusAddTask();
     },
 
     /**

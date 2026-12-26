@@ -92,7 +92,7 @@ test('clicking again within 900 ms reverses the change and ends the lingering: t
   await app.close();
 });
 
-test('when a row leaves, focus moves to the same control in the next row, else the previous one, else to the add-task field', async () => {
+test('when a row leaves, focus moves to the same control in the next row, else the previous one, else to the main region when the view is now empty', async () => {
   const app = await openApp({ saved: sample() });
   const { page } = app;
   const ring = () => page.evaluate(() => document.activeElement.matches(':focus-visible'));
@@ -114,7 +114,8 @@ test('when a row leaves, focus moves to the same control in the next row, else t
   await eventually(() => titles(page), ['Buy milk', 'Plan trip']);
   assert.equal(await focused(page), 'Complete “Plan trip”');
 
-  // Several completed quickly, down to the last row: each leaves, the view empties, focus goes to the add-task field.
+  // Several completed quickly, down to the last row: each leaves, the view empties, focus goes to the main region
+  // (not to the add-task field: on a phone that brings up the keyboard, and Ctrl+Z there is the field's own undo).
   await page.keyboard.press('Space');
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab');
@@ -123,9 +124,11 @@ test('when a row leaves, focus moves to the same control in the next row, else t
   await eventually(() => titles(page), ['✓ Buy milk', '✓ Plan trip']);
   await page.clock.fastForward(LINGER);
   await eventually(() => titles(page), []);
-  assert.equal(await focused(page), 'new-task');
+  assert.equal(await focused(page), 'main');
   assert.equal(await page.getByText('No tasks yet.').isVisible(), true);
   assert.equal(await count(page, /^All tasks/), '0');
+  await page.keyboard.press('Control+z');
+  await eventually(() => titles(page), ['Buy milk'], { message: 'and from there Ctrl+Z is the app’s undo' });
 
   await app.close();
 });

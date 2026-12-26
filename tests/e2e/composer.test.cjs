@@ -59,7 +59,7 @@ test('the field is a form named New task with one single-line field named Add a 
       autocomplete: input.autocomplete,
       disabled: input.disabled,
     })),
-    { form: 'New task', tag: 'INPUT', type: 'text', placeholder: 'Add a task', dir: 'auto', maxLength: 600, enterkeyhint: 'done', autocomplete: 'off', disabled: false },
+    { form: 'New task', tag: 'INPUT', type: 'text', placeholder: 'Add a task', dir: 'auto', maxLength: 500, enterkeyhint: 'done', autocomplete: 'off', disabled: false },
   );
   await app.close();
 });
@@ -301,7 +301,7 @@ test('Enter never adds while a composition is in progress, and Escape leaves the
   assert.equal(await field(page).inputValue(), 'Half a thought');
   assert.equal(await addButton(page).isVisible(), true, 'the second line stays while the field has text');
   await page.keyboard.press('Tab');
-  assert.equal(await focused(page), 'add-task', 'and Tab carries on from where the field is');
+  assert.equal(await focused(page), 'pick-due', 'and Tab carries on from where the field is: its pick buttons, then Add task');
 
   await app.close();
 });
@@ -375,7 +375,7 @@ test('with 1,000 tasks, typing writes nothing to the task list and adding writes
 });
 
 test('a reload keeps the text of the field and the chips that were removed', async () => {
-  const draft = { text: 'Plan trip for tomorrow !high', ignore: ['due'] };
+  const draft = { text: 'Plan trip for tomorrow !high', picked: {}, ignore: ['due'] };
   const app = await openApp({ host: { hotData: { view: 'all', draft }, docs: hostDocs({ a: { title: 'Buy milk' } }) } });
   const { page } = app;
   await page.getByRole('checkbox', { name: 'Complete “Buy milk”' }).waitFor();
@@ -388,7 +388,7 @@ test('a reload keeps the text of the field and the chips that were removed', asy
   await field(page).fill('Call mom tomorrow');
   await page.getByRole('button', { name: 'Remove due date' }).click();
   await eventually(() => chips(page), []);
-  assert.deepEqual((await page.evaluate(() => window.__fake.hotSnapshot())).draft, { text: 'Call mom tomorrow', ignore: ['due'] });
+  assert.deepEqual((await page.evaluate(() => window.__fake.hotSnapshot())).draft, { text: 'Call mom tomorrow', picked: {}, ignore: ['due'] });
 
   await app.close();
 });

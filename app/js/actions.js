@@ -9,8 +9,9 @@
  *
  *   store   the data store (store.js)
  *   app     the interface state and the render loop, from app.js:
- *             app.state             read-only: { view, today, pages, draft, narrow, listsOpen, ... }
+ *             app.state             read-only: { view, today, pages, draft, editingId, narrow, listsOpen, ... }
  *             app.set(patch)        change interface state (a render follows)
+ *             app.edit(id)          the task whose editor is open, or null for none (a render follows)
  *             app.show(view, hash)  change the view and the address; true when the view did change
  *             app.model()           the view model as it would be drawn now
  *             app.hold(task), app.release(id)   lingering
@@ -18,15 +19,19 @@
  *             app.orderAtTop()      the order that puts a new task above every row that reads as open
  *             app.flush()           draw now, so that focus can be given to what was just drawn
  *             app.focusMain()       focus the main region
- *   ui      the interface modules, filled in by app.js once they exist: { toast, nav, banners, composer, tasklist }
+ *   ui      the interface modules, filled in by app.js once they exist: { toast, nav, banners, composer, editor, tasklist }
  *
  * The actions:
  *   navigate(view)      show a view
  *   toggleDone(id)      complete or un-complete a task
- *   openTask(id)        open a task's editor (not built yet)
+ *   openTask(id), closeEditor()   the in-place editor
+ *   saveTask(id, patch) save what the editor changed
+ *   moveToNewList(id, name)   create a list and put a task in it
+ *   deleteTask(id)      delete a task
  *   undo()              reverse the most recent command that can be undone
- *   setDraft(text), removeChip(kind), addTask()   the add-task field
+ *   setDraft(text), pickDraft(kind, value), removeChip(kind), addTask()   the add-task field
  *   focusAddTask()      put focus where a new task is typed
+ *   focusMain()         put focus on the main region, when what held it has gone
  *   removeSamples()     remove the starter tasks
  *   importLeftovers(), discardLeftovers()   tasks an earlier visit left in this browser
  *   saveFailed(error)   tell the person that a change could not be saved
@@ -47,7 +52,14 @@
  * only needs saying calls `ui.toast.announce(words)`.
  *
  * Focus: an action that draws something and then focuses it calls `app.flush()` in between,
- * because rendering otherwise waits for the next animation frame.
+ * because rendering otherwise waits for the next animation frame. When the control that held
+ * focus goes away (a row that leaves, a banner's button, the toast), focus goes to the main
+ * region through `focusMain()`, never to the add-task field: on a phone that would bring up
+ * the keyboard, and Ctrl+Z in the field is the field's own undo.
+ *
+ * The editor: `app.state.editingId` says which task is open. Whatever closes the editor or
+ * opens another task goes through `shutEditor()` below, which first lets the editor save what
+ * was typed (`ui.editor.letGo()`), so that typing is never lost on the way out.
  */
 
 import { LIMITS, LIST_COLORS } from './model.js';
@@ -96,21 +108,30 @@ export function createActions({ store, app, ui }) {
 
   const taskById = (id) => store.getState().tasks.find((task) => task.id === id) ?? null;
 
+  /** Whether the store has stopped accepting changes (the connection to the saved tasks was lost). */
+  const locked = () => store.getState().problem === 'lost';
+
   /** Put focus where a new task is typed: the add-task field, or the main region where there is none to type in. */
   function focusAddTask() {
     if (!ui.composer.focus()) app.focusMain();
   }
 
+  /** Put focus on the main region: where it goes when the control that held it has gone and no neighbour stands in. */
+  function focusMain() {
+    app.focusMain();
+  }
+
   function runUndo(entry) {
     const index = undos.indexOf(entry);
-    if (index === -1) return;
+    // A store that accepts no changes cannot take one back either.
+    if (index === -1 || locked()) return;
     undos.splice(index, 1);
     // Pressing Undo in the toast leaves focus on a button that is about to go.
     const fromToast = ui.toast.holdsFocus();
     entry.undo();
     if (fromToast) {
       app.flush();
-      if (!entry.focus?.()) focusAddTask();
+      if (!entry.focus?.()) focusMain();
     }
     ui.toast.dismiss(entry.toast);
     ui.toast.announce('Undone');
@@ -129,6 +150,18 @@ export function createActions({ store, app, ui }) {
     undos.push(entry);
     if (undos.length > UNDO_KEPT) undos.shift();
     entry.toast = ui.toast.show(words, { onUndo: () => runUndo(entry) });
+  }
+
+  /**
+   * Let go of the open editor: what was typed is saved, its menu or calendar closes, and no
+   * task is open any more. The caller draws (`app.flush()`) when it needs the page to follow at once.
+   * @returns {boolean} false when no editor was open
+   */
+  function shutEditor() {
+    if (app.state.editingId === null) return false;
+    ui.editor.letGo();
+    app.edit(null);
+    return true;
   }
 
   /** Close the lists panel and return focus to the `Lists` button. */
@@ -150,6 +183,7 @@ export function createActions({ store, app, ui }) {
      */
     navigate(view, { hash = 'push' } = {}) {
       const changed = app.show(view, hash);
+      if (changed) shutEditor();
       if (app.state.listsOpen) {
         // Choosing a list in the panel closes it under the link that was chosen.
         const focusWasInPanel = ui.nav.panelHasFocus();
@@ -169,6 +203,8 @@ export function createActions({ store, app, ui }) {
      * @returns {boolean} false when nothing changed (the task is gone, or the store accepts no changes)
      */
     toggleDone(id) {
+      // Ticking the box of the open row: what was typed is saved first, so that the toast and the undo speak of the task as it reads.
+      if (app.state.editingId === id) ui.editor.commit();
       const task = taskById(id);
       if (!task) return false;
       const done = !task.done;
@@ -188,10 +224,59 @@ export function createActions({ store, app, ui }) {
     },
 
     /**
-     * Open a task's editor. The title button and a click on a row already call this with the
-     * task's id; the editor itself is not built yet, so for now it does nothing.
+     * Open a task's editor in its row and move focus to its title field. Only one is open at
+     * a time: the one that was open saves and closes first.
+     * @param {string} id
      */
-    openTask() {},
+    openTask(id) {
+      if (app.state.editingId === id || taskById(id) === null) return;
+      shutEditor();
+      app.edit(id);
+      app.flush();
+      ui.editor.focus();
+    },
+
+    /** Close the editor, saving what was typed. The task list returns focus to the row's title button. */
+    closeEditor() {
+      if (shutEditor()) app.flush();
+    },
+
+    /**
+     * Save what the editor changed on a task. An empty title is not saved: the old one stays.
+     * @param {string} id
+     * @param {{ title?: string, notes?: string, due?: string|null, priority?: 0|1|2|3, listId?: string|null }} patch
+     */
+    saveTask(id, patch) {
+      store.updateTask(id, patch);
+    },
+
+    /**
+     * Create a list (in the next colour not in use) and put a task in it. A name that an
+     * existing list already has just moves the task to that list.
+     * @param {string} id    the task
+     * @param {string} name  the new list's name
+     */
+    moveToNewList(id, name) {
+      const listId = store.addList({ name, color: nextListColor(store.getState().lists) });
+      if (listId !== null) store.updateTask(id, { listId });
+    },
+
+    /**
+     * Delete a task at once. The task list moves focus to the next row; Undo puts the task
+     * back exactly as it was, under the same id.
+     * @param {string} id
+     */
+    deleteTask(id) {
+      const open = app.state.editingId === id;
+      // What was typed and not saved yet belongs to the task that Undo brings back.
+      if (open) ui.editor.commit();
+      const removed = store.removeTask(id);
+      if (!removed) return;
+      app.release(id);
+      if (open) shutEditor();
+      app.flush();
+      undoable(`Deleted ${quoted(removed.title)}`, () => store.restoreTask(removed), () => ui.tasklist.focusTask(id));
+    },
 
     /** Reverse the most recent command that can be undone and has not been undone yet. */
     undo() {
@@ -205,7 +290,23 @@ export function createActions({ store, app, ui }) {
      */
     setDraft(text) {
       // A field emptied by hand is a fresh start: what was set aside for the old text says nothing about the next.
-      app.set({ draft: { text, ignore: text === '' ? [] : app.state.draft.ignore } });
+      // What was picked by hand was not about the text, and stays.
+      app.set({ draft: { ...app.state.draft, text, ignore: text === '' ? [] : app.state.draft.ignore } });
+    },
+
+    /**
+     * Set a value of the new task by hand, from one of the add-task field's pick buttons. It
+     * wins over what the text says. Choosing nothing (`No date`, `None`, `No list`) changes
+     * nothing: a pick button only shows while its value is not set.
+     * @param {'due'|'priority'|'list'} kind
+     * @param {string|number|null} value  a day key, a priority from 1 to 3, a list id, or null
+     */
+    pickDraft(kind, value) {
+      const { draft } = app.state;
+      if (value !== null) app.set({ draft: { ...draft, picked: { ...draft.picked, [kind]: value } } });
+      // The button that opened the choice goes once its chip stands in for it.
+      app.flush();
+      focusAddTask();
     },
 
     /**
@@ -215,7 +316,9 @@ export function createActions({ store, app, ui }) {
      */
     removeChip(kind) {
       const { draft } = app.state;
-      if (!draft.ignore.includes(kind)) app.set({ draft: { ...draft, ignore: [...draft.ignore, kind] } });
+      const { [kind]: dropped, ...picked } = draft.picked;
+      const ignore = draft.ignore.includes(kind) ? draft.ignore : [...draft.ignore, kind];
+      if (dropped !== undefined || ignore !== draft.ignore) app.set({ draft: { ...draft, picked, ignore } });
       // The button that was pressed goes with its chip.
       app.flush();
       focusAddTask();
@@ -223,7 +326,9 @@ export function createActions({ store, app, ui }) {
 
     /**
      * Add the task the add-task field describes, at the top, creating its list first when the
-     * list is new. An empty title adds nothing.
+     * list is new. An empty title adds nothing. A task that the current view does not show
+     * (its due date or its list puts it elsewhere) is said in a toast, so that a sighted
+     * person sees where it went.
      */
     addTask() {
       const { title, due, priority, list } = app.draft();
@@ -236,13 +341,18 @@ export function createActions({ store, app, ui }) {
       const id = store.addTask({ title, due, priority: priority ?? 0, listId, order: app.orderAtTop() });
       // Refused (the limit, or a store that accepts no changes): the draft stays, saveFailed says why.
       if (id === null) return;
-      app.set({ draft: { text: '', ignore: [] } });
+      app.set({ draft: { text: '', picked: {}, ignore: [] } });
       app.flush();
       focusAddTask();
-      ui.toast.announce(`Added ${quoted(title)}`);
+      const words = `Added ${quoted(title)}`;
+      const inView = app.model().list.sections.some((section) => section.rows.some((row) => row.id === id));
+      if (inView) ui.toast.announce(words);
+      else ui.toast.show(words);
     },
 
     focusAddTask,
+
+    focusMain,
 
     /** Remove the starter tasks: the ones not yet stored, or the stored ones that still carry the flag. */
     removeSamples() {

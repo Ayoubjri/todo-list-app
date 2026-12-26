@@ -140,6 +140,28 @@ test('when the connection to the saved tasks is lost the banner says so, and the
   await app.close();
 });
 
+test('while the connection is lost the status line reads Connection lost, toasts show no Undo and Ctrl+Z does nothing', async () => {
+  const app = await openApp({ host: { docs: twoTasks() } });
+  const { page } = app;
+  await box(page, 'Buy milk').check();
+  await button(page, 'Undo').waitFor();
+  assert.deepEqual(await status(page), ['account', 'Saved to your account']);
+
+  await page.evaluate(() => window.__fake.listenerError('revoked'));
+  await eventually(() => status(page), ['memory', 'Connection lost']);
+  assert.deepEqual(await toastText(page), ['Completed “Buy milk”'], 'the toast still says what happened');
+  assert.equal(await button(page, 'Undo').count(), 0, 'but offers nothing that cannot be done');
+
+  await page.getByRole('button', { name: 'Edit “Call dentist”' }).focus();
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Meta+z');
+  assert.equal(await announced(page), LOST, 'nothing was undone, and nothing says so');
+  assert.deepEqual(await toastText(page), ['Completed “Buy milk”'], 'and no complaint about a change that was never tried');
+  assert.equal(await box(page, 'Buy milk').isChecked(), true);
+
+  await app.close();
+});
+
 test('changes made on another device appear without disturbing focus or what is being typed', async () => {
   const app = await openApp({ host: { docs: twoTasks() } });
   const { page } = app;

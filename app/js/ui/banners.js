@@ -15,7 +15,8 @@
  *
  * Banners and their buttons are kept by key and patched in place, so a banner whose words
  * change (the number of leftover tasks) keeps its buttons and their focus. When a banner
- * goes while focus is on one of its buttons, focus moves to the add-task field.
+ * goes while focus is on one of its buttons, focus moves to the main region (not to the
+ * add-task field: see actions.js on focus).
  *
  * To add a banner: a branch in `bannersModel` in app.js. To add a button: the command's
  * branch here, calling an action.
@@ -89,7 +90,7 @@ export function createBanners(root, actions) {
       }
 
       // The button that was pressed may have gone with its banner, or been disabled.
-      if (active && (!active.isConnected || active.disabled)) actions.focusAddTask();
+      if (active && (!active.isConnected || active.disabled)) actions.focusMain();
       else if (active && document.activeElement !== active) active.focus({ preventScroll: true });
     },
 

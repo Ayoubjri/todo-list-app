@@ -4,7 +4,7 @@
  *
  *   store (data) ─┐
  *                 ├─► buildModel() ─► nav.render(model.nav), header.render(model.header), banners.render(model.banners),
- *   interfaceState┘                     composer.render(model.composer), tasklist.render(model.list)
+ *   interfaceState┘                     composer.render(model.composer), tasklist.render(model.list), editor.render(model.editor)
  *        ▲
  *        └── actions.js changes both, called by the interface modules' event handlers
  *
@@ -16,7 +16,7 @@
  *   Preferences       the 'todolist:ui' conveniences in localStorage
  *   Routing           hash names and views
  *   Interface state   what is on screen, apart from the data
- *   Lingering         a toggled task keeps its place for 900 ms
+ *   Lingering         a toggled task keeps its place for 900 ms, and the open task while its editor is open
  *   The draft         what the add-task field would add
  *   View model        buildModel() and one function per region
  *   Render loop       invalidate(), render(), flush()
@@ -29,7 +29,7 @@
  *     from an action. If it should outlive a reload, add it to interfaceSnapshot() and
  *     restoreInterface(); if it should outlive the visit, to the preferences.
  *   - Something new on screen: a field in the view model, filled by the function for its
- *     region (navModel, headerModel, bannersModel, composerModel, listModel) from the
+ *     region (navModel, headerModel, bannersModel, composerModel, listModel, editorModel) from the
  *     store's state and the interface state, and drawn by that region's module. listModel
  *     is recomputed only when one of the things named in `listInputs` changed; a new thing
  *     it reads belongs in that list.
@@ -38,13 +38,14 @@
  *   - A command: in actions.js, never here.
  */
 import { createActions } from './actions.js';
-import { addDays, formatDue, formatLong, msUntilNextDay, toKey, todayKey } from './dates.js';
-import { PRIORITIES } from './model.js';
+import { addDays, formatDue, formatLong, isKey, msUntilNextDay, toKey, todayKey } from './dates.js';
+import { LIMITS, PRIORITIES } from './model.js';
 import { parseQuickAdd } from './quickadd.js';
 import { createStore } from './store.js';
 import { createBanners } from './ui/banners.js';
 import { createComposer } from './ui/composer.js';
 import { isTextField, slot } from './ui/dom.js';
+import { createEditor } from './ui/editor.js';
 import { createHeader } from './ui/header.js';
 import { createNav } from './ui/nav.js';
 import { createTaskList } from './ui/tasklist.js';
@@ -62,9 +63,6 @@ import { countOpen, groupByDue, orderAtTop, progressToday, tasksForView } from '
  * which nothing sets yet.
  */
 const NOT_WIRED_YET = [
-  '#pick-due', // the add-task field's three pick buttons
-  '#pick-priority',
-  '#pick-list',
   '[data-form="search"]', // search
   '[data-slot="new-list"]', // creating a list
   '[data-action="list-options"]', // a list's options menu (the button is in tpl-nav-list)
@@ -103,7 +101,7 @@ const DRAFT_KINDS = ['due', 'priority', 'list'];
 /** The due date a new task starts with in these views, in days from today. */
 const DUE_IN_VIEW = { today: 0, upcoming: 1 };
 /** The longest text the add-task field takes (its `maxlength`). */
-const DRAFT_MAX = 600;
+const DRAFT_MAX = 500;
 const PROBLEM_WORDS = {
   slow: 'Still loading your tasks. What you see may be out of date.',
   unreachable: 'Your account storage could not be reached, so tasks are being saved in this browser only.',
@@ -153,6 +151,8 @@ function writePreferences(patch) {
 // ---------------------------------------------------------------- routing
 
 const LIST_NAME = /^list-([A-Za-z0-9_-]{1,64})$/;
+/** What a task's id may look like (model.js): a snapshot's is checked before it is believed. */
+const TASK_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 /**
  * The view a hash name stands for.
@@ -198,12 +198,15 @@ const interfaceState = {
   today: todayKey(),
   /** How many pages of PAGE_SIZE rows the view shows. */
   pages: 1,
+  /** The task whose editor is open. Change it with edit(). */
+  editingId: null,
   /**
-   * The add-task field: its text, and the kinds of chip the person removed. The chips are not
-   * kept: they are worked out from this, the view and the lists (readDraft).
-   * @type {{ text: string, ignore: readonly ('due'|'priority'|'list')[] }}
+   * The add-task field: its text, what the person set by hand with the pick buttons, and the
+   * kinds of chip the person removed. The chips are not kept: they are worked out from this,
+   * the view and the lists (readDraft).
+   * @type {{ text: string, picked: { due?: string, priority?: 1|2|3, list?: string }, ignore: readonly ('due'|'priority'|'list')[] }}
    */
-  draft: { text: '', ignore: [] },
+  draft: { text: '', picked: {}, ignore: [] },
   /** The window is below 900px: the lists are in the panel that the Lists button opens. */
   narrow: narrowWindow.matches,
   listsOpen: false,
@@ -213,6 +216,17 @@ const interfaceState = {
 
 function set(patch) {
   Object.assign(interfaceState, patch);
+  invalidate();
+}
+
+/**
+ * Open a task's editor, or none. The fields are the editor's own: whoever calls this has let
+ * the editor save first (actions.js).
+ * @param {string|null} id
+ */
+function edit(id) {
+  interfaceState.editingId = id;
+  pin = null;
   invalidate();
 }
 
@@ -282,21 +296,56 @@ function release(id) {
 }
 
 /**
- * The tasks as the views should place them: a held task stands in with its old `done`.
+ * Where the open task stood when its editor opened: { id, due, priority, listId }. While the
+ * editor is open the views place the task by these, so that giving it another due date,
+ * priority or list does not move the row away from under the person who is editing it (in
+ * Today, Upcoming and a list's view it would leave at once). The row goes to its real place
+ * when the editor closes. Completing is not kept back: a completed row lingers and leaves
+ * like any other, and its editor closes with it.
+ */
+let pin = null;
+
+/** Pin the open task as soon as the store holds it (after a reload that is later than edit()). */
+function pinOpenTask(tasks) {
+  if (interfaceState.editingId === null || pin !== null) return;
+  const task = tasks.find((item) => item.id === interfaceState.editingId);
+  if (task) pin = { id: task.id, due: task.due, priority: task.priority, listId: task.listId };
+}
+
+/** Whether a task's `done` was just toggled and the row still waits where it was. */
+function lingers(task) {
+  const entry = held.get(task.id);
+  return entry !== undefined && entry.before.done !== task.done;
+}
+
+/**
+ * The tasks as the views should place them: a held task stands in with its old `done`, the
+ * open task with the due date, priority and list it was opened with.
  * @returns {{ placed: readonly object[], real: Map<object, object> }} `real` leads from each stand-in to its task
  */
 function placedTasks(tasks) {
   const real = new Map();
-  if (held.size === 0) return { placed: tasks, real };
+  if (held.size === 0 && pin === null) return { placed: tasks, real };
   const placed = tasks.map((task) => {
     const entry = held.get(task.id);
-    if (!entry || entry.before.done === task.done) return task;
-    if (entry.task !== task) {
-      entry.task = task;
-      entry.placed = { ...task, done: entry.before.done, doneAt: entry.before.doneAt };
+    const waits = lingers(task);
+    const pinned = pin !== null && pin.id === task.id && (pin.due !== task.due || pin.priority !== task.priority || pin.listId !== task.listId);
+    if (!waits && !pinned) return task;
+    if (!pinned) {
+      if (entry.task !== task) {
+        entry.task = task;
+        entry.placed = { ...task, done: entry.before.done, doneAt: entry.before.doneAt };
+      }
+      real.set(entry.placed, task);
+      return entry.placed;
     }
-    real.set(entry.placed, task);
-    return entry.placed;
+    const standIn = { ...task, due: pin.due, priority: pin.priority, listId: pin.listId };
+    if (waits) {
+      standIn.done = entry.before.done;
+      standIn.doneAt = entry.before.doneAt;
+    }
+    real.set(standIn, task);
+    return standIn;
   });
   return { placed, real };
 }
@@ -313,25 +362,32 @@ function orderAtTopOfOpen() {
 // ---------------------------------------------------------------- the draft
 
 /**
- * What the add-task field would add now: the shorthand in its text, then what the view gives
- * a new task (due today in Today, tomorrow in Upcoming, the list in a list view) for whatever
- * was not typed. A kind of chip the person removed gets neither.
+ * What the add-task field would add now: what the person picked by hand, then the shorthand
+ * in its text, then what the view gives a new task (due today in Today, tomorrow in Upcoming,
+ * the list in a list view) for whatever was neither picked nor typed. A kind of chip the
+ * person removed gets neither of the last two. A kind that was picked is not read from the
+ * text at all: its words stay in the title, as nothing was done with them.
  * @param {import('./store.js').StoreState} data
  * @returns {{ title: string, due: string|null, priority: 1|2|3|null,
  *   list: { id: string|null, name: string, isNew: boolean }|null }}
  */
 function readDraft(data) {
   const { draft, view, today } = interfaceState;
-  const typed = parseQuickAdd(draft.text, { today, lists: data.lists, ignore: draft.ignore });
-  let { due, list } = typed;
-  if (due === null && !draft.ignore.includes('due') && Object.hasOwn(DUE_IN_VIEW, view.type)) {
+  // A list picked before it was deleted elsewhere is no pick any more.
+  const pickedList = data.lists.find((item) => item.id === draft.picked.list);
+  const picked = { due: draft.picked.due ?? null, priority: draft.picked.priority ?? null, list: pickedList ? { id: pickedList.id, name: pickedList.name, isNew: false } : null };
+  const ignore = DRAFT_KINDS.filter((kind) => draft.ignore.includes(kind) || picked[kind] !== null);
+  const typed = parseQuickAdd(draft.text, { today, lists: data.lists, ignore });
+  let due = picked.due ?? typed.due;
+  let list = picked.list ?? typed.list;
+  if (due === null && !ignore.includes('due') && Object.hasOwn(DUE_IN_VIEW, view.type)) {
     due = addDays(today, DUE_IN_VIEW[view.type]);
   }
-  if (list === null && !draft.ignore.includes('list') && view.type === 'list') {
+  if (list === null && !ignore.includes('list') && view.type === 'list') {
     const own = data.lists.find((item) => item.id === view.listId);
     if (own) list = { id: own.id, name: own.name, isNew: false };
   }
-  return { title: typed.title, due, priority: typed.priority, list };
+  return { title: typed.title, due, priority: picked.priority ?? typed.priority, list };
 }
 
 // ---------------------------------------------------------------- view model
@@ -344,16 +400,22 @@ function buildModel(data) {
   const { view } = interfaceState;
   const ready = data.phase === 'ready';
   const list = view.type === 'list' ? (data.lists.find((item) => item.id === view.listId) ?? null) : null;
+  pinOpenTask(data.tasks);
+  const rows = listModel(data, !ready || (view.type === 'list' && list === null));
   return {
     nav: navModel(data, ready),
     header: headerModel(data, ready, list),
     banners: bannersModel(data),
     composer: composerModel(data, ready),
-    list: listModel(data, !ready || (view.type === 'list' && list === null)),
+    list: rows,
+    // The editor stands in a row: a task that has none in this view has no editor either.
+    editor: rows.openId === null ? null : editorModel(data, rows.openId),
   };
 }
 
 function statusOf(data, savingSlowly) {
+  // Whatever the page still shows, nothing more will be saved.
+  if (data.problem === 'lost') return { kind: 'memory', text: 'Connection lost' };
   if (data.mode === 'account') {
     return savingSlowly ? { kind: 'saving', text: 'Saving…' } : { kind: 'account', text: 'Saved to your account' };
   }
@@ -452,6 +514,27 @@ function composerModel(data, ready) {
     text: draft.text,
     chips,
     canAdd: usable && title !== '',
+    lists: data.lists,
+    today,
+  };
+}
+
+/** The open task as its editor draws it. */
+function editorModel(data, id) {
+  const { today } = interfaceState;
+  const task = data.tasks.find((item) => item.id === id);
+  const list = data.lists.find((item) => item.id === task.listId) ?? null;
+  return {
+    id,
+    title: task.title,
+    notes: task.notes,
+    due: task.due,
+    dueLabel: task.due === null ? 'No due date' : formatDue(task.due, today).label,
+    priority: task.priority,
+    list,
+    lists: data.lists,
+    today,
+    locked: data.problem === 'lost',
   };
 }
 
@@ -539,7 +622,7 @@ let listMade = null;
 function listModel(data, loading) {
   const { view, today, pages } = interfaceState;
   const locked = data.problem === 'lost';
-  const inputs = [data.tasks, data.lists, loading, locked, view, today, pages, heldVersion];
+  const inputs = [data.tasks, data.lists, loading, locked, view, today, pages, heldVersion, interfaceState.editingId, pin];
   if (listMade === null || inputs.some((input, index) => input !== listInputs[index])) {
     listInputs = inputs;
     listMade = makeListModel(data, loading, locked);
@@ -550,13 +633,13 @@ function listModel(data, loading) {
 function makeListModel(data, loading, locked) {
   const { view, today, pages } = interfaceState;
   const key = nameOfView(view) ?? view.type;
-  if (loading) return { key, loading, locked, sections: [], empty: null, more: false, total: 0, shown: 0 };
+  if (loading) return { key, loading, locked, sections: [], empty: null, more: false, total: 0, shown: 0, openId: null };
 
   const { placed, real } = placedTasks(data.tasks);
   // My order everywhere, until the sort menu exists.
   const tasks = tasksForView(placed, view, { today, sort: 'manual', lists: data.lists });
   const makeRow = rowMaker(data, view, today);
-  const toRow = (task) => (real.has(task) ? makeRow(real.get(task), true) : makeRow(task, false));
+  const toRow = (task) => (real.has(task) ? makeRow(real.get(task), lingers(real.get(task))) : makeRow(task, false));
 
   const limit = pages * PAGE_SIZE;
   let room = limit;
@@ -568,6 +651,8 @@ function makeListModel(data, loading, locked) {
     room -= rows.length;
     sections.push({ key: section.key, name: section.name, date: section.date, rows });
   }
+  const { editingId } = interfaceState;
+  const open = editingId !== null && sections.some((section) => section.rows.some((row) => row.id === editingId));
   return {
     key,
     loading,
@@ -578,6 +663,8 @@ function makeListModel(data, loading, locked) {
     /** How many tasks the view holds, and how many of them are drawn. */
     total: tasks.length,
     shown: Math.min(tasks.length, limit),
+    /** The task whose editor is open, when it has a row here. */
+    openId: open ? editingId : null,
   };
 }
 
@@ -588,6 +675,19 @@ let frame = 0;
 let drawnList = null;
 /** A scroll position from before a reload, waiting for the rows it belongs to. */
 let scrollToRestore = null;
+/** An editor that was open before a reload takes focus again once its row is drawn. */
+let editorToFocus = false;
+
+/**
+ * Whether the open task has lost its row for good: it was deleted, here or elsewhere, or it
+ * left the view (completed, and its linger is over). Not while the tasks are still arriving.
+ */
+function editorHasNoRow(data, model) {
+  const { editingId } = interfaceState;
+  if (editingId === null || model.list.openId !== null || model.list.loading) return false;
+  // An answer from the account's cache is not proof that the task was deleted.
+  return data.mode !== 'account' || data.confirmed || data.tasks.some((task) => task.id === editingId);
+}
 
 /** Ask for a render. However many changes arrive, the page is drawn once per animation frame. */
 function invalidate() {
@@ -602,7 +702,15 @@ function flush() {
 
 function render() {
   frame = 0;
-  const model = buildModel(store.getState());
+  let model = buildModel(store.getState());
+  if (editorHasNoRow(store.getState(), model)) {
+    // What was typed is saved first (a task that still exists keeps it), then the editor closes with its row.
+    modules.editor.letGo();
+    edit(null);
+    cancelAnimationFrame(frame);
+    frame = 0;
+    model = buildModel(store.getState());
+  }
 
   // While the lists panel is open on a small screen, everything outside the navigation is out of reach.
   for (const element of outsideNavigation) {
@@ -612,7 +720,13 @@ function render() {
   modules.header.render(model.header);
   modules.banners.render(model.banners);
   modules.composer.render(model.composer);
+  // The task list puts the editor's element in the open row; then the editor fills it.
   modules.tasklist.render(model.list);
+  modules.editor.render(model.editor);
+  if (editorToFocus && model.editor !== null) {
+    editorToFocus = false;
+    modules.editor.focus({ preventScroll: true });
+  }
 
   if (scrollToRestore !== null && !model.list.loading) {
     main.scrollTop = scrollToRestore;
@@ -675,6 +789,8 @@ function watchProblem(data) {
   if (data.problem === problemSaid) return;
   problemSaid = data.problem;
   if (data.problem !== null) modules.toast.announce(PROBLEM_WORDS[data.problem]);
+  // Nothing can be undone any more, so a toast that is showing stops offering it.
+  if (data.problem === 'lost') modules.toast.withdrawUndo();
 }
 
 // ---------------------------------------------------------------- reload
@@ -689,8 +805,20 @@ function interfaceSnapshot() {
     view: nameOfView(interfaceState.view),
     scroll: main.scrollTop,
     pages: interfaceState.pages,
-    draft: { text: interfaceState.draft.text, ignore: [...interfaceState.draft.ignore] },
+    draft: { text: interfaceState.draft.text, picked: { ...interfaceState.draft.picked }, ignore: [...interfaceState.draft.ignore] },
+    // The open task, with what was typed in its title and notes and is not saved yet.
+    editor: interfaceState.editingId === null ? null : { id: interfaceState.editingId, ...modules.editor.unsaved() },
   };
+}
+
+/** What a snapshot says was picked by hand for the new task, keeping only what can be a pick. */
+function pickedFrom(value) {
+  const picked = {};
+  if (value === null || typeof value !== 'object') return picked;
+  if (isKey(value.due)) picked.due = value.due;
+  if ([1, 2, 3].includes(value.priority)) picked.priority = value.priority;
+  if (typeof value.list === 'string') picked.list = value.list;
+  return picked;
 }
 
 /**
@@ -708,7 +836,17 @@ function restoreInterface(snapshot) {
   const draft = snapshot.draft;
   if (draft !== null && typeof draft === 'object' && typeof draft.text === 'string') {
     const ignore = Array.isArray(draft.ignore) ? DRAFT_KINDS.filter((kind) => draft.ignore.includes(kind)) : [];
-    interfaceState.draft = { text: draft.text.slice(0, DRAFT_MAX), ignore };
+    interfaceState.draft = { text: draft.text.slice(0, DRAFT_MAX), picked: pickedFrom(draft.picked), ignore };
+  }
+  const { editor } = snapshot;
+  if (editor !== null && typeof editor === 'object' && typeof editor.id === 'string' && TASK_ID.test(editor.id)) {
+    // The task itself arrives with the store; if it is gone by then, the editor closes (render).
+    interfaceState.editingId = editor.id;
+    editorToFocus = true;
+    const unsaved = { id: editor.id };
+    if (typeof editor.title === 'string') unsaved.title = editor.title.slice(0, LIMITS.title);
+    if (typeof editor.notes === 'string') unsaved.notes = editor.notes.slice(0, LIMITS.notes);
+    modules.editor.restore(unsaved);
   }
 
   // Make the address name the view, so that the back button has somewhere true to return to.
@@ -728,6 +866,7 @@ const app = {
     return interfaceState;
   },
   set,
+  edit,
   show,
   model: () => buildModel(store.getState()),
   hold,
@@ -739,12 +878,13 @@ const app = {
 };
 const actions = createActions({ store, app, ui: modules });
 
-modules.toast = createToast(slot(document, 'toasts'), slot(document, 'announcer'), () => actions.focusAddTask());
+modules.toast = createToast(slot(document, 'toasts'), slot(document, 'announcer'), () => actions.focusMain());
 modules.nav = createNav(document.getElementById('nav'), actions);
 modules.header = createHeader(main);
 modules.banners = createBanners(slot(main, 'banners'), actions);
 modules.composer = createComposer(document.getElementById('composer'), actions);
-modules.tasklist = createTaskList(main, actions);
+modules.editor = createEditor(actions);
+modules.tasklist = createTaskList(main, actions, modules.editor.element);
 
 function onStoreChange(data) {
   // Styles and tests rely on these two, so they follow the store at once, not a frame later.
@@ -781,6 +921,8 @@ function start(snapshot) {
   store.onError((error) => actions.saveFailed(error));
   window.addEventListener('storage', (event) => store.handleStorageEvent(event));
   window.addEventListener('pagehide', () => {
+    // The fields first, then the store: what is still only in a field has to reach the store to be flushed.
+    modules.editor.commit();
     store.flush();
   });
   window.addEventListener('hashchange', onHashChange);

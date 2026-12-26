@@ -193,7 +193,7 @@ test('a reload keeps the view and the scroll position of the list', async () => 
   await page.evaluate(() => {
     document.getElementById('main').scrollTop = 120;
   });
-  assert.deepEqual(await page.evaluate(() => window.__fake.hotSnapshot()), { view: 'all', scroll: 120, pages: 1, draft: { text: '', ignore: [] } });
+  assert.deepEqual(await page.evaluate(() => window.__fake.hotSnapshot()), { view: 'all', scroll: 120, pages: 1, draft: { text: '', picked: {}, ignore: [] }, editor: null });
 
   await app.close();
 });

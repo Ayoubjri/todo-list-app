@@ -6,7 +6,7 @@
  * through that region too, so the toast itself needs no live role.
  *
  * Exports:
- *   createToast(container, announcer, onFocusLost)  →  { show, dismiss, announce, holdsFocus }
+ *   createToast(container, announcer, onFocusLost)  →  { show, dismiss, withdrawUndo, announce, holdsFocus }
  *
  * The module knows nothing about undo: `show` takes the function to call when `Undo` is
  * pressed, and actions.js decides what that does. Commands never call this module directly
@@ -121,6 +121,19 @@ export function createToast(container, announcer, onFocusLost) {
      */
     dismiss(handle) {
       if (current?.element === handle) close();
+    },
+
+    /**
+     * Take `Undo` out of the toast that is showing and leave its words: for when nothing can
+     * be undone any more (the store accepts no changes).
+     */
+    withdrawUndo() {
+      if (!current || current.onUndo === null) return;
+      const button = control(current.element, 'undo');
+      const hadFocus = document.activeElement === button;
+      current.onUndo = null;
+      button.hidden = true;
+      if (hadFocus) onFocusLost();
     },
 
     announce,

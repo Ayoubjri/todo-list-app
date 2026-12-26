@@ -133,16 +133,17 @@ Individual save failures from `store.onError` show a toast: `Could not save “<
 
 ## Composer
 
-A `<form>` with the accessible name `New task` holding one single-line field: accessible name and placeholder `Add a task`, `dir="auto"`, `maxlength` 600, `enterkeyhint="done"`, `autocomplete="off"`. Hidden in Completed and Search.
+A `<form>` with the accessible name `New task` holding one single-line field: accessible name and placeholder `Add a task`, `dir="auto"`, `maxlength` 500 (a title's limit, so that nothing typed is ever cut when the task is saved), `enterkeyhint="done"`, `autocomplete="off"`. Hidden in Completed and Search.
 
 - While the person types, `parseQuickAdd(text, { today, lists, ignore })` runs on every input event and each recognition is shown as a chip: the due date (`formatDue` label), the priority (`High`), the list (its name, or `New list “name”` when it does not exist yet). Each chip has a remove button (`Remove due date`, `Remove priority`, `Remove list`).
-- Three small buttons set the same things by hand: `Due date` (opens the date popover), `Priority` (a menu of `menuitemradio` items `None`, `Low`, `Medium`, `High`), `List` (a menu of `menuitemradio` items `No list` and each list). A value picked by hand wins over a typed one.
+- Three small buttons set the same things by hand: `Due date` (opens the date popover), `Priority` (a menu of `menuitemradio` items `None`, `Low`, `Medium`, `High`), `List` (a menu of `menuitemradio` items `No list` and each list). A value picked by hand wins over a typed one, and from then on typed words of that kind stay in the title as ordinary text. After a pick, focus goes to the field. Picks stay when the text is emptied by hand and are reset after adding.
 - Context defaults, shown as chips like any other: in Today the due date is today; in Upcoming it is tomorrow; in a list view the list is that list. Typed or picked values win.
 - Removing a chip means "none of that": the type is added to `ignore` (so the typed word stays in the title as ordinary text) and any picked value or default for it is dropped.
 - Enter adds the task (never while `event.isComposing`). An `Add task` button does the same for touch and pointer; it is disabled while the title would be empty. After adding: the field is cleared and keeps focus, picks and ignores reset, the new task is at the top in My order, and `Added “<title>”` is announced politely. If the list is new it is created first. If the new task is not shown in the current view (its due date or list puts it elsewhere), a toast says `Added “<title>”` as well, so that a sighted person sees where it went.
 - An empty or whitespace-only title adds nothing.
+- If the save of a task that was just added fails and the field is still empty, the text goes back into the field as it was typed (shorthand, removed chips and picks included), and the toast ends `It is back in the add-task field.`
 - Escape blurs the field and keeps the text.
-- While the store is `connecting` or `loading`, and when `problem` is `lost`, the field is disabled; while connecting or loading its placeholder is `Loading your tasks…`.
+- While the store is `connecting` or `loading`, and when `problem` is `lost`, the field is disabled, and the pick buttons with it; while connecting or loading its placeholder is `Loading your tasks…`.
 - A hint `Enter to add` is visible while the field has text. While the field is empty, the hint `Type a date, !priority or #list` is shown instead where there is room.
 - Chips, the three pick buttons, the hint and `Add task` share one line under the field, which is shown while the field has focus or text (see `DESIGN.md`). Chips come first, then the pick buttons. A pick button is shown only while its value is not set.
 
@@ -189,9 +190,13 @@ Opening a task expands its row into an editor; no modal and no side panel. One e
 - `Delete task`: deletes at once (toast `Deleted “<title>”`, `Undo`) and moves focus to the next row.
 - `Done`: closes the editor.
 
-Saving: due date, priority and list are saved the moment they change. Title and notes are saved when the field loses focus, when the editor closes, and after 800 ms without typing. An empty title is not saved (the old one stays). Escape, `Done`, Enter in the title, clicking outside the row, or opening another task all close the editor and save. When it closes, focus returns to the row's title button.
+Saving: due date, priority and list are saved the moment they change. Title and notes are saved when the field loses focus, when the editor closes, and after 800 ms without typing. An empty title is not saved (the old one stays). Escape, `Done`, Enter in the title, clicking outside the row, or opening another task all close the editor and save. When it closes, focus returns to the row's title button. The editor closes on the click outside the row, not on the press, so that the click still lands where it was aimed.
 
-If the task is deleted elsewhere while its editor is open, the editor closes. If it changes elsewhere, fields that do not have focus update.
+While its editor is open, a row keeps the place that its due date, priority and list gave it when it was opened, so that changing them does not move or remove the row under the person; it goes to its new place when the editor closes. Completing is not held back this way.
+
+If the task is deleted elsewhere while its editor is open, the editor closes. If it changes elsewhere, fields that do not have focus update. If it is completed elsewhere, what was typed is saved and the row leaves at once, without lingering.
+
+While `problem` is `lost`, title and notes are read-only, so that what was typed can still be read and copied; the due date, priority, list and `Delete task` controls are disabled; `Done` still closes the editor.
 
 ## Date popover
 
@@ -214,6 +219,7 @@ One implementation. Opens next to its anchor and stays inside the window (flips 
 - One toast at a time, at the bottom of the window (above the index bar on small screens). It stays 6 seconds; the countdown pauses while the pointer is over it or focus is inside it. A new toast replaces the old one. It never covers the add-task field or takes focus.
 - Titles quoted inside toasts and announcements are shortened to 40 characters followed by `…`.
 - Undo is offered for: completing and un-completing, deleting a task, deleting a list, deleting completed tasks, removing starter tasks. Each undo restores exactly what its action changed and nothing else. `Ctrl+Z` / `Cmd+Z` outside a text field performs the most recent undo that has not been used yet (the last 20 are kept, even after their toast has gone). Using an undo closes its toast and announces `Undone`. While `problem` is `lost` nothing can be undone: toasts show no `Undo` and `Ctrl+Z` does nothing.
+- Whenever the control that held focus goes away and this document names no other place, focus goes to the main region (never to the add-task field: on a phone that would bring up the keyboard).
 - Announcements for screen readers go through one visually hidden `aria-live="polite"` region that is in the page from the start (the toast's text is announced through it too, so the toast itself needs no live role): added (`Added “<title>”`), completed, deleted, moved (`Moved to position 3 of 8`), undone, view changes (`Today, 3 tasks`), a problem banner's text when it appears, and the result of the leftovers banner (`Added 3 tasks to your list`, `Discarded 3 tasks`). Write the same text twice in a row by clearing the region first, so that it is announced again.
 
 ## Reordering
@@ -260,7 +266,7 @@ hot?.snapshot?.(() => interfaceSnapshot());   // plain JSON: view, search query,
 if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
 ```
 
-`start(data)` restores from `data` when it has content, otherwise starts normally. Also call `store.flush()` on `pagehide`.
+`start(data)` restores from `data` when it has content, otherwise starts normally. The composer's part of the snapshot is `draft: { text, picked, ignore }` and the editor's is `editor: null | { id, title?, notes? }`, with title and notes present only while they are unsaved; after a reload the editor reopens with focus in its title field and the restored text is saved like anything typed. Also call `store.flush()` on `pagehide`.
 
 ## Wiring the store
 

@@ -5,7 +5,7 @@
  * Owns, inside `#main`: `#tasks`, `[data-slot="empty"]` and `[data-slot="more"]`.
  *
  * Exports:
- *   createTaskList(root, actions)  →  { render(list), focusTask(id, control) }
+ *   createTaskList(root, actions, editorElement)  →  { render(list), focusTask(id, control) }
  *
  * `list` is the `list` part of the view model built in app.js:
  *   {
@@ -15,6 +15,7 @@
  *     empty: { title, text } | null,
  *     more,         true when there are rows beyond the ones shown
  *     locked,       the store accepts no changes: the checkboxes are disabled
+ *     openId,       the task whose editor is open, when it has a row here; else null
  *   }
  * and a row is
  *   { id, title, done, lingering, notes, priority, priorityLabel, list: { name, color } | null,
@@ -28,6 +29,14 @@
  * its focus. app.js also hands over the same `list` object while nothing it is made from has
  * changed (typing in the add-task field, for one), and then nothing is done at all.
  *
+ * The editor. Its element belongs to ui/editor.js, which fills it; this module only decides
+ * where it stands: inside the row of `list.openId` (which gets `data-open`), or nowhere. It
+ * is taken out of a row before that row is patched or leaves, and when it goes while it holds
+ * focus, focus returns to the row's title button, or to a neighbour when the row leaves too.
+ *
+ * Focus is never dropped: a row that leaves hands focus to the same control of the next row,
+ * else the previous one, else to the main region (`actions.focusMain()`).
+ *
  * To show something new on a row: add the field to the row in app.js (`rowOf`), give `parts`
  * its element, and write it in `patchRow` with the comparing setters from dom.js.
  * To make a row do something new: add a branch to the delegated listeners below and call an
@@ -36,10 +45,11 @@
 import { cloneTemplate, control, focusOn, setAttr, setText, slot } from './dom.js';
 
 /**
- * @param {HTMLElement} root  `#main`
- * @param {object} actions    the commands from actions.js
+ * @param {HTMLElement} root           `#main`
+ * @param {object} actions             the commands from actions.js
+ * @param {HTMLElement} editorElement  the editor's root (ui/editor.js), placed in the open row
  */
-export function createTaskList(root, actions) {
+export function createTaskList(root, actions, editorElement) {
   const listElement = root.querySelector('#tasks');
   const emptyElement = slot(root, 'empty');
   const moreElement = slot(root, 'more');
@@ -55,6 +65,8 @@ export function createTaskList(root, actions) {
   /** The model last drawn. */
   let drawn = null;
   let locked = false;
+  /** The task whose row holds the editor now. */
+  let openId = null;
 
   // ---------------------------------------------------------------- events (delegated)
 
@@ -120,7 +132,8 @@ export function createTaskList(root, actions) {
     if (locked === on) return;
     locked = on;
     for (const { parts } of rows.values()) {
-      if (on && document.activeElement === parts.toggle) parts.open.focus();
+      // The title button of the open row is not there to take it.
+      if (on && document.activeElement === parts.toggle && !focusOn(parts.open)) actions.focusMain();
       parts.toggle.disabled = on;
     }
   }
@@ -191,6 +204,33 @@ export function createTaskList(root, actions) {
     return null;
   }
 
+  // ---------------------------------------------------------------- the editor's place
+
+  /**
+   * Take the editor out of its row, which reads as any other row again.
+   * @returns {boolean} whether keyboard focus was inside the editor
+   */
+  function takeEditorOut() {
+    const entry = rows.get(openId);
+    const heldFocus = editorElement.contains(document.activeElement);
+    editorElement.remove();
+    if (entry) {
+      setAttr(entry.element, 'data-open', false);
+      setAttr(entry.parts.open, 'aria-expanded', 'false');
+    }
+    openId = null;
+    return heldFocus;
+  }
+
+  function putEditorIn(id) {
+    const entry = rows.get(id);
+    if (!entry) return;
+    entry.element.append(editorElement);
+    setAttr(entry.element, 'data-open', true);
+    setAttr(entry.parts.open, 'aria-expanded', 'true');
+    openId = id;
+  }
+
   // ---------------------------------------------------------------- the parts of a render
 
   function renderRows(list) {
@@ -199,6 +239,10 @@ export function createTaskList(root, actions) {
     const staying = new Set();
     for (const section of list.sections) for (const row of section.rows) staying.add(row.id);
     const titled = new Set(list.sections.filter((section) => section.name !== null).map((section) => section.key));
+
+    // The editor leaves first, so that a row that goes closes up at a row's height.
+    const closed = openId !== null && openId !== list.openId ? openId : null;
+    const editorHeldFocus = closed !== null && takeEditorOut();
 
     const active = listElement.contains(document.activeElement) ? document.activeElement : null;
     /** Set when the row that holds focus is about to go: where focus should land instead. */
@@ -211,7 +255,9 @@ export function createTaskList(root, actions) {
     const gone = [];
     for (const [id, entry] of rows) {
       if (staying.has(id)) continue;
-      if (active && entry.element.contains(active)) {
+      if (id === closed && editorHeldFocus) {
+        handOver = { id: sameView ? neighbourOf(entry.element, staying) : null, control: 'open' };
+      } else if (active && entry.element.contains(active)) {
         handOver = { id: sameView ? neighbourOf(entry.element, staying) : null, control: active.dataset.action };
       }
       rows.delete(id);
@@ -243,8 +289,13 @@ export function createTaskList(root, actions) {
       }
     }
 
+    if (list.openId !== null && openId !== list.openId) putEditorIn(list.openId);
+
     if (handOver) {
-      if (!(handOver.id !== null && focusTask(handOver.id, handOver.control))) actions.focusAddTask();
+      if (!(handOver.id !== null && focusTask(handOver.id, handOver.control))) actions.focusMain();
+    } else if (closed !== null && (editorHeldFocus || document.activeElement === document.body)) {
+      // The editor closed under the focus, or a press on nothing took focus away as it closed.
+      focusTask(closed);
     } else if (active?.isConnected && document.activeElement !== active) {
       // Moving an element within the page drops its focus; the person did not ask for that.
       active.focus({ preventScroll: true });

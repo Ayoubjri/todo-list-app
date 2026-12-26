@@ -895,7 +895,8 @@
     position: relative;
     display: grid;
     grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
+    /* Equal columns where there is room; where there is not (a 320px window), no option is ever narrower than its word */
+    grid-auto-columns: minmax(max-content, 1fr);
     height: var(--control);
     border: 1px solid var(--rule-strong);
     border-radius: var(--r-control);
@@ -904,7 +905,7 @@
   .seg__option {
     display: grid;
     place-items: center;
-    padding: 0 12px;
+    padding: 0 4px;
     box-shadow: inset 1px 0 0 var(--rule);
     font-size: 13px;
     color: var(--ink-2);
@@ -1208,6 +1209,7 @@
         .editor__field { display: flex; align-items: center; gap: 8px; }
         .editor__actions { gap: 4px; margin: 0 0 0 auto; }
         .editor__actions > .btn[data-variant="quiet"] { margin-left: 0; }
+        .seg__option { padding: 0 12px; }
 
         .ghost { grid-template-columns: 20px 20px minmax(0, 1fr) var(--end); height: var(--module); }
         .ghost__box { width: 18px; height: 18px; }
@@ -1334,7 +1336,7 @@
   .check:checked { border-color: var(--mark); background: var(--mark); }
   .check:checked::before { clip-path: inset(0); }
   .check:disabled { cursor: default; }
-  .check:disabled:not(:checked) { background: var(--sheet); }
+  .check:disabled:not(:checked) { border-color: var(--rule); background: var(--sheet); }
 
   /* ---------- Task rows ---------- */
 
@@ -1389,6 +1391,10 @@
 
   .picker[aria-expanded="true"] { border-color: var(--ink); }
   .picker:not([data-color]) > .tab { display: none; }
+  /* While the store accepts no changes: the value still reads, the control no longer invites */
+  .picker:disabled { border-color: var(--rule); color: var(--ink-2); }
+  .picker:disabled > .icon:last-child { visibility: hidden; }
+  .seg__input:disabled + .seg__option { color: var(--ink-3); cursor: default; }
   .seg__input:checked + .seg__option { background: var(--pick); box-shadow: none; color: var(--pick-ink); font-weight: 600; }
 
   .menu__item[aria-checked="true"] > .menu__tick { visibility: visible; }
@@ -1423,7 +1429,7 @@
     .check:hover:not(:disabled) { border-color: var(--ink-2); }
     .check:checked:hover { border-color: var(--mark); }
     .chip__remove:hover { color: var(--ink); }
-    .picker:hover { border-color: var(--ink-2); }
+    .picker:hover:not(:disabled) { border-color: var(--ink-2); }
   }
 
   /* With a mouse, a list's options button and a row's handle wait for hover or focus */

@@ -104,7 +104,7 @@ The measure is `aria-hidden`; the reading carries the information.
 | `#new-task` | Starts `disabled`; enable it when the store is ready. While loading set `placeholder` to `Loading your tasks…`, then back to `Add a task`. |
 | `#new-task-hint` | Shows while the field is empty; no script needed |
 | `[data-slot="chips"]` | Append `tpl-chip` clones, in the order due, priority, list |
-| `#pick-due` (`pick-due`), `#pick-priority` (`pick-priority`), `#pick-list` (`pick-list`) | Set `hidden` on a button while its chip exists. Keep `aria-expanded` in step. |
+| `#pick-due` (`pick-due`), `#pick-priority` (`pick-priority`), `#pick-list` (`pick-list`) | Set `hidden` on a button while its chip exists, and `disabled` together with the field. Keep `aria-expanded` in step (`popover.js` does). |
 | `#add-task` | The submit button. Starts `disabled`; enable it when the field has text. |
 
 The whole form is `hidden` in Completed and Search.
@@ -160,7 +160,7 @@ Slots `name` (`Overdue`, `Today`, `Tomorrow`, `Monday`, `Mar 24`) and `date` (th
 
 ### `tpl-editor`: the open task
 
-Append the clone to the row's `<li>` and set `data-open` on the row. Only one editor exists at a time, so its ids are used as they are.
+Append the clone to the row's `<li>` and set `data-open` on the row. Only one editor exists at a time, so its ids are used as they are. `editor.js` clones it once and keeps it; `tasklist.js` puts that one element into the open row and takes it out again before the row is patched or leaves.
 
 | Hook | Notes |
 |---|---|
@@ -171,6 +171,8 @@ Append the clone to the row's `<li>` and set `data-open` on the row. Only one ed
 | `#edit-delete` (`delete-task`), `#edit-done` (`close-editor`) | |
 
 The lower part unfolds over 180 ms when the editor is inserted. Do not move focus by waiting for it; focus `#edit-title` at once.
+
+While the store accepts no changes (`problem` is `lost`): `readOnly` on the two textareas, so that what was typed can still be read, selected and copied, and `disabled` on `#edit-due`, the radios, `#edit-list` and `#edit-delete`. `#edit-done` stays enabled. The stylesheet quietens a disabled `.picker` and disabled `.seg` options.
 
 ## Menus and the date popover
 

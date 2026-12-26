@@ -362,6 +362,10 @@ test('Skip to tasks is the first control, shows only with focus, and moves focus
   await page.keyboard.press('Enter');
   assert.equal(await focused(page), 'new-task');
   assert.equal(await hash(page), '', 'a button, so the address is left alone');
+  for (const stop of ['pick-due', 'pick-priority', 'pick-list']) {
+    await page.keyboard.press('Tab');
+    assert.equal(await focused(page), stop, 'the field’s own pick buttons come first');
+  }
   await page.keyboard.press('Tab');
   assert.equal(await focused(page), 'Complete “Buy milk”', 'the next Tab is in the list');
 
@@ -418,9 +422,6 @@ test('controls whose behaviour is not built yet stay out of sight (shorten this 
   await page.getByRole('button', { name: 'Add task' }).waitFor();
 
   const notWired = [
-    page.getByRole('button', { name: 'Due date', exact: true }),
-    page.getByRole('button', { name: 'Priority', exact: true }),
-    page.getByRole('button', { name: 'List', exact: true }),
     page.getByRole('search'),
     page.getByRole('button', { name: 'New list' }),
     page.getByRole('button', { name: 'List options for “Work”' }),

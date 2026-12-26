@@ -42,7 +42,7 @@ test('while any task is a starter task a banner offers Remove starter tasks; in 
   await eventually(() => titles(page), []);
   assert.deepEqual(await banners(page), []);
   assert.deepEqual(await toastText(page), ['Removed starter tasks']);
-  assert.equal(await focused(page), 'new-task', 'the button went with its banner; focus is where the next task is typed');
+  assert.equal(await focused(page), 'main', 'the button went with its banner; focus is on the main region, not in the add-task field');
   assert.equal(await page.getByText('No tasks yet.').isVisible(), true);
   await eventually(async () => {
     const saved = await stored(page);
@@ -110,7 +110,7 @@ test('tasks left in this browser are offered back: Add them to my list copies th
   await page.keyboard.press('Enter');
   await eventually(() => titles(page), ['Typed offline', 'Also offline', 'And a third', 'In the account']);
   await eventually(() => banners(page), []);
-  assert.equal(await focused(page), 'new-task');
+  assert.equal(await focused(page), 'main');
   await eventually(() => announced(page), 'Added 3 tasks to your list');
   assert.equal(await stored(page), null, 'they have left the browser');
   const docs = await page.evaluate(() => window.__fake.dump());
@@ -132,7 +132,7 @@ test('one leftover task is worded in the singular, and Discard forgets it', asyn
 
   await button(page, 'Discard').click();
   await eventually(() => banners(page), []);
-  assert.equal(await focused(page), 'new-task');
+  assert.equal(await focused(page), 'main');
   assert.equal(await stored(page), null);
   assert.deepEqual(await titles(page), ['In the account']);
   assert.equal(await page.evaluate(() => Object.keys(window.__fake.dump()).filter((path) => path.includes('/tasks/')).length), 1);
