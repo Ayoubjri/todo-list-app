@@ -421,18 +421,8 @@ test('controls whose behaviour is not built yet stay out of sight (shorten this 
   await page.getByRole('textbox', { name: 'Add a task' }).focus();
   await page.getByRole('button', { name: 'Add task' }).waitFor();
 
-  const notWired = [
-    page.getByRole('search'),
-    page.getByRole('button', { name: 'New list' }),
-    page.getByRole('button', { name: 'List options for “Work”' }),
-    page.getByRole('button', { name: /^Sort/ }),
-    page.getByRole('button', { name: 'Keyboard shortcuts' }),
-    page.getByRole('button', { name: /^Reorder/ }),
-  ];
+  const notWired = [page.getByRole('button', { name: 'Keyboard shortcuts' }), page.getByRole('button', { name: /^Reorder/ })];
   for (const control of notWired) assert.equal(await control.count(), 0, `${control} is out of sight`);
-  await page.getByRole('link', { name: /^Completed/ }).click();
-  await heading(page, 'Completed').waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Delete completed tasks' }).count(), 0);
 
   await app.close();
 });

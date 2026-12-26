@@ -92,10 +92,11 @@ Rendering is a function of (store state, interface state). The task list reconci
 ## Navigation
 
 - Views: `All tasks`, `Today`, `Upcoming`, `Completed`. Each shows its count of open tasks except Completed. The current one has `aria-current="page"`.
-- Lists: colour mark, name (`dir="auto"`), count of open tasks. An options button on each, with the accessible name `List options for “Work”` (visible on hover and focus, always visible on touch layouts), opens a menu: `Rename`, a row of colour choices (radio group over `LIST_COLORS`), `Delete list`.
+- Lists: colour mark, name (`dir="auto"`), count of open tasks. An options button on each, with the accessible name `List options for “Work”` (visible on hover and focus, always visible on touch layouts), opens a menu: `Rename`, a row of colour choices (radio group over `LIST_COLORS`), `Delete list`. On layouts under 520px the colour choices sit in two rows of four, so that each is at least 44px wide.
 - `New list` turns into a text field in place (accessible name `List name`, `maxlength` 40). Enter, or leaving the field with a name in it, creates the list (the next colour in `LIST_COLORS` not yet in use) and opens it; Escape or an empty name cancels. A name that matches an existing list (`store.addList` then returns that list's id) just opens that list.
 - Rename edits the name in place in the same way: Enter or leaving the field saves, Escape cancels, an empty name keeps the old one.
-- Deleting a list keeps its tasks (they lose their list). It happens at once with a toast `Deleted list “Work”` and `Undo`.
+- Deleting a list keeps its tasks (they lose their list). It happens at once with a toast `Deleted list “Work”` and `Undo`; focus goes to the same control of the next list, else the previous one, else `New list`. Undo gives the list back with its colour and position, on the tasks that had it and still have no list.
+- While `problem` is `lost`, `New list` and the options buttons are disabled. Sort and search stay usable: they change the view, not the data.
 - Search field with placeholder `Search`. Typing shows results live (after a 120 ms pause) as a temporary view; clearing the field or Escape returns to the view the person was in. While the field has text it holds a `Clear search` button, which empties it and keeps focus in it.
 - `Keyboard shortcuts` button opens the help dialog.
 - Status line, from the store's `mode`, `saving` and `problem`:
@@ -107,14 +108,16 @@ Rendering is a function of (store state, interface state). The task list reconci
 
   The status element also takes `data-status` for its icon: `account`, `saving`, `browser`, `browser-only` or `memory`, in the same order as the texts above.
 - The first control in the page is a `Skip to tasks` button, visible only while it has focus. It moves focus to the add-task field, or to the main region in views that have no add-task field.
-- Below 900px the same `nav` is laid out in three pieces. The search field is a strip across the top of the window. The four views are an index bar fixed at the bottom, each with its count, followed by a `Lists` button (`aria-expanded`, `aria-controls`). That button opens the lists panel above the bar: the lists with their options, `New list`, `Keyboard shortcuts` and the status line. Opening the panel moves focus to its first control; Escape, a tap outside it, or choosing a list closes it, and focus returns to the `Lists` button. While closed the panel is `inert`; while open, everything outside the navigation is `inert`. While a list is the current view the `Lists` button is marked `data-current`. Follow the width with `matchMedia` so that widening the window puts everything back in the sidebar, never inert.
+- Below 900px the same `nav` is laid out in three pieces. The search field is a strip across the top of the window. The four views are an index bar fixed at the bottom, each with its count, followed by a `Lists` button (`aria-expanded`, `aria-controls`). That button opens the lists panel above the bar: the lists with their options, `New list`, `Keyboard shortcuts` and the status line. Opening the panel moves focus to its first control; Escape, a tap outside it, or choosing a list closes it, and focus returns to the `Lists` button. While closed the panel is `inert`; while open, everything outside the navigation is `inert`, except the floating layer (so that a list's options menu works there) and the toast (so that its `Undo` stays within reach). While a list is the current view the `Lists` button is marked `data-current`. Follow the width with `matchMedia` so that widening the window puts everything back in the sidebar, never inert.
 
 ## Main header
 
 - Title: the view's name, the list's name, or `Search`.
 - All tasks, Today, Upcoming and list views: today's date (`formatLong`) and today's progress from `progressToday`: `3 of 6 done today` with a visual measure (the day rule in `DESIGN.md`), or `Nothing due today` when total is 0. The measure is hidden from assistive technology; the words are real text and carry the same information.
 - All tasks and list views: a sort button whose accessible name is `Sort: My order` (it shows the current choice) opening a menu of `menuitemradio` items `My order`, `Due date`, `Priority`. The choice is remembered per view (All tasks, and each list separately).
-- Completed: the number of completed tasks and a `Delete completed tasks` button (acts at once, toast `Deleted 23 completed tasks` with `Undo`).
+- Completed: the number of completed tasks and a `Delete completed tasks` button (acts at once, toast `Deleted 23 completed tasks` with `Undo`; disabled while nothing is completed).
+- Search: the number of results in the date's place (`3 results`, `1 result`; nothing while there are none, where the empty state speaks); no date, no measure, no sort.
+- In Completed and Search the measure's line stays as a plain hairline without ticks, so that the list starts at the same height in every view.
 
 ## Banners (above the composer; several can stack)
 
@@ -129,7 +132,7 @@ Rendering is a function of (store state, interface state). The task list reconci
 | `problem: 'lost'` | `The connection to your saved tasks was lost. Reload the page to keep working.` | none (changes are disabled) |
 | `problem: 'blocked'` | `This browser is blocking storage, so tasks will be gone when you close this page.` | none |
 
-Individual save failures from `store.onError` show a toast: `Could not save “<title>”. Check your connection and try again.` (code `limit`: `You have reached 5,000 tasks. Delete completed tasks to make room.`).
+Individual save failures from `store.onError` show a toast: `Could not save “<title>”. Check your connection and try again.` (code `limit`: `You have reached 5,000 tasks. Delete completed tasks to make room.`; code `lost`: `Could not save “<title>”. Reload the page to keep working.`).
 
 ## Composer
 
@@ -192,7 +195,7 @@ Opening a task expands its row into an editor; no modal and no side panel. One e
 
 Saving: due date, priority and list are saved the moment they change. Title and notes are saved when the field loses focus, when the editor closes, and after 800 ms without typing. An empty title is not saved (the old one stays). Escape, `Done`, Enter in the title, clicking outside the row, or opening another task all close the editor and save. When it closes, focus returns to the row's title button. The editor closes on the click outside the row, not on the press, so that the click still lands where it was aimed.
 
-While its editor is open, a row keeps the place that its due date, priority and list gave it when it was opened, so that changing them does not move or remove the row under the person; it goes to its new place when the editor closes. Completing is not held back this way.
+While its editor is open, a row keeps the place that its due date, priority and list gave it when it was opened, so that changing them does not move or remove the row under the person; it goes to its new place when the editor closes. In search results it also stays when its title or notes stop matching. Completing is not held back this way.
 
 If the task is deleted elsewhere while its editor is open, the editor closes. If it changes elsewhere, fields that do not have focus update. If it is completed elsewhere, what was typed is saved and the row leaves at once, without lingering.
 
@@ -216,7 +219,7 @@ One implementation. Opens next to its anchor and stays inside the window (flips 
 
 ## Toasts, undo and announcements
 
-- One toast at a time, at the bottom of the window (above the index bar on small screens). It stays 6 seconds; the countdown pauses while the pointer is over it or focus is inside it. A new toast replaces the old one. It never covers the add-task field or takes focus.
+- One toast at a time, at the bottom of the window (above the index bar on small screens). It stays 6 seconds; the countdown pauses while the pointer is over it or focus is inside it. A new toast replaces the old one. It never covers the add-task field or takes focus. While the lists panel is open on a small screen the toast lies above the panel and stays usable.
 - Titles quoted inside toasts and announcements are shortened to 40 characters followed by `…`.
 - Undo is offered for: completing and un-completing, deleting a task, deleting a list, deleting completed tasks, removing starter tasks. Each undo restores exactly what its action changed and nothing else. `Ctrl+Z` / `Cmd+Z` outside a text field performs the most recent undo that has not been used yet (the last 20 are kept, even after their toast has gone). Using an undo closes its toast and announces `Undone`. While `problem` is `lost` nothing can be undone: toasts show no `Undo` and `Ctrl+Z` does nothing.
 - Whenever the control that held focus goes away and this document names no other place, focus goes to the main region (never to the add-task field: on a phone that would bring up the keyboard).
@@ -266,7 +269,7 @@ hot?.snapshot?.(() => interfaceSnapshot());   // plain JSON: view, search query,
 if (hot?.ready) hot.ready(start); else start(hot?.data ?? {});
 ```
 
-`start(data)` restores from `data` when it has content, otherwise starts normally. The composer's part of the snapshot is `draft: { text, picked, ignore }` and the editor's is `editor: null | { id, title?, notes? }`, with title and notes present only while they are unsaved; after a reload the editor reopens with focus in its title field and the restored text is saved like anything typed. Also call `store.flush()` on `pagehide`.
+`start(data)` restores from `data` when it has content, otherwise starts normally. The composer's part of the snapshot is `draft: { text, picked, ignore }` and the editor's is `editor: null | { id, title?, notes? }`, with title and notes present only while they are unsaved; after a reload the editor reopens with focus in its title field and the restored text is saved like anything typed. The snapshot also holds the search text (`search`). If the task of a restored editor is not shown in the restored view, its unsaved title and notes are saved at once instead of being dropped. Also call `store.flush()` on `pagehide`.
 
 ## Wiring the store
 

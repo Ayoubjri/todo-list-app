@@ -100,7 +100,7 @@ test('a popover follows its anchor when a box around it scrolls, and closes when
   await app.close();
 });
 
-test('menu keys: focus starts on the checked item; arrows, Home, End and letters move it; Enter and Space choose; Tab closes', async () => {
+test('menu keys: focus starts on the checked item, or on the first command of a menu that mixes commands with the colour row; arrows, Home, End and letters move it; Enter and Space choose; Tab closes', async () => {
   const app = await openWidgets();
   const { page } = app;
 
@@ -137,13 +137,14 @@ test('menu keys: focus starts on the checked item; arrows, Home, End and letters
   assert.equal(await page.getByRole('menu').count(), 0);
   assert.equal(count(await logOf(page), 'click: w-sort'), 2, 'opened twice, never by the key that chose');
 
-  // A mixed menu: the colour row is one stop, Left and Right move along it, a disabled item is skipped.
+  // A mixed menu starts on its first command, not on the checked colour. The colour row is one
+  // stop, entered at the chosen colour; Left and Right move along it; a disabled item is skipped.
   await button(page, 'Options').click();
   assert.equal(await page.getByRole('menuitem', { name: 'Archive list' }).isDisabled(), true);
   assert.equal(await page.getByRole('separator').count(), 1);
-  assert.equal(await focusedName(page), 'Teal');
+  assert.equal(await focusedName(page), 'Rename');
   const mixed = [
-    ['ArrowRight', 'Blue'], ['ArrowRight', 'Purple'], ['ArrowRight', 'Gray'], ['ArrowLeft', 'Purple'],
+    ['ArrowDown', 'Teal'], ['ArrowRight', 'Blue'], ['ArrowRight', 'Purple'], ['ArrowRight', 'Gray'], ['ArrowLeft', 'Purple'],
     ['ArrowUp', 'Rename'], ['ArrowUp', 'Delete list'], ['ArrowUp', 'Teal'], ['ArrowDown', 'Delete list'],
     ['ArrowDown', 'Rename'], ['End', 'Delete list'], ['a', 'Delete list'], ['o', 'Orange'],
   ];

@@ -139,6 +139,14 @@ export function openShortcutsHelp(dialog) {
     },
     { signal },
   );
-  dialog.addEventListener('close', () => listeners.abort(), { signal });
+  // `close` is fired a moment after the dialog has closed. One that arrives once the dialog is
+  // open again belongs to the time before, and must not take this opening's listeners with it.
+  dialog.addEventListener(
+    'close',
+    () => {
+      if (!dialog.open) listeners.abort();
+    },
+    { signal },
+  );
   dialog.showModal();
 }

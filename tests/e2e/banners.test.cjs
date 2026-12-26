@@ -217,13 +217,13 @@ test('a change that could not be saved shows a toast naming the task, and the ta
   await eventually(() => box(page, 'Buy milk').isChecked(), false);
   assert.deepEqual(await titles(page), ['Buy milk', 'Call dentist']);
 
-  // A task that never reached the account is named too, and goes.
+  // A task that never reached the account is named too, and goes; what was typed for it is given back (adding-fails.test.cjs).
   await page.evaluate(() => window.__fake.failNext('unavailable', 2));
   await field(page).fill('Water the plants');
   await page.keyboard.press('Enter');
   await box(page, 'Water the plants').waitFor();
   await page.clock.fastForward(1300);
-  await eventually(() => toastText(page), ['Could not save “Water the plants”. Check your connection and try again.']);
+  await eventually(() => toastText(page), ['Could not save “Water the plants”. It is back in the add-task field.']);
   await eventually(() => titles(page), ['Buy milk', 'Call dentist']);
 
   await app.close();

@@ -45,7 +45,7 @@ Static regions, in document order:
 | `[data-slot="list-tabs"]` | Four `.tab` spans: set `data-color` on the first n to the colours of the first n lists; remove it from the rest. |
 | `[data-action="close-lists"]` | The scrim behind the open panel. |
 | `#lists-panel` > `[data-slot="lists"]` | The `<ul>` of `tpl-nav-list` rows. |
-| `[data-slot="new-list"]`, `#new-list` (`new-list`) | The `New list` row; the name field is appended into this row. |
+| `[data-slot="new-list"]`, `#new-list` (`new-list`) | The `New list` row; the name field is appended into this row. `disabled` on the button while the store accepts no changes. |
 | `#shortcuts-button` (`show-shortcuts`) | Opens the dialog. |
 | `[data-slot="status"]`, `[data-slot="status-text"]` | The save status line. |
 
@@ -56,11 +56,15 @@ Static regions, in document order:
 | `data-lists-open` | `#nav` | lists button, scrim, Escape, choosing a list | Shows the panel and the scrim below 900px; no effect above. The closed panel is `visibility: hidden`, so it is out of the tab order by itself. |
 | `data-status` | `[data-slot="status"]`: `account`, `saving`, `browser`, `browser-only`, `memory` | store | Picks the icon; the last two read stronger. With no value no icon shows. The words go in `status-text`. |
 | `data-editing` | a `.nav__row` (a list row, or the `new-list` row) | name field | Hides the row's link and options button while the field appended to the row stands in |
+| `inert` | `#lists-panel`, while it is closed below 900px | `nav.js` | Out of reach while it fades out |
+
+While the panel is open below 900px, `app.js` sets `inert` on the skip link, `#main` and the toasts, and not on `[data-slot="layer"]`: a list's options menu floats there and has to stay in reach.
 
 ### `tpl-nav-list`: a list row (`<li>`)
 
 - Slots: `link` (set `href="#list-<id>"`), `name`, `count`.
-- Action: `list-options` on the options button (`id` stem `list-options`; set its `aria-label` to `List options for “<name>”`; keep `aria-expanded` in step while its menu is open, which also keeps the button visible).
+- Action: `list-options` on the options button (`id` stem `list-options`; set its `aria-label` to `List options for “<name>”`; `popover.js` keeps `aria-expanded` in step while its menu is open, which also keeps the button visible). `disabled` while the store accepts no changes.
+- `data-list-id` on the `<li>`: the list's id, for the delegated listeners.
 - `data-color` on the `<li>`: one of `gray red orange yellow green teal blue purple`.
 - With a mouse the options button replaces the count on hover or focus; on touch both show.
 
@@ -75,8 +79,8 @@ Used three ways: appended to a list row (rename), appended to the `new-list` row
 | `title` | The `<h1>`: view name, list name or `Search` |
 | `date` | A `<time>`: today's date as text; set `datetime` too. Empty in Completed and Search. |
 | `completed-count` | `hidden` except in Completed (`23 completed`) |
-| `#sort` (`sort`), slot `sort` | The slot takes the current order's name (`My order`); the `Sort: ` prefix is already there for screen readers. Keep `aria-expanded` in step. `hidden` in Completed and Search. |
-| `#delete-completed` (`delete-completed`) | `hidden` except in Completed |
+| `#sort` (`sort`), slot `sort` | The slot takes the current order's name (`My order`); the `Sort: ` prefix is already there for screen readers. `popover.js` keeps `aria-expanded` in step. `hidden` except in All tasks and a list. |
+| `#delete-completed` (`delete-completed`) | `hidden` except in Completed. `disabled` there while nothing is completed or the store accepts no changes. |
 
 ## Banners (`[data-slot="banners"]`)
 

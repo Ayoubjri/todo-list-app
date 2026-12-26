@@ -146,6 +146,8 @@ test('while the connection is lost the status line reads Connection lost, toasts
   await box(page, 'Buy milk').check();
   await button(page, 'Undo').waitFor();
   assert.deepEqual(await status(page), ['account', 'Saved to your account']);
+  // The save has to be over first: a change still on its way when the connection goes is reported as not saved.
+  await eventually(() => page.evaluate(() => window.__fake.writes.every((write) => write.settledAt !== null)), true);
 
   await page.evaluate(() => window.__fake.listenerError('revoked'));
   await eventually(() => status(page), ['memory', 'Connection lost']);
@@ -202,7 +204,8 @@ test('an account that is full says so in a banner and a toast, and the app stays
   await field(page).fill('One too many');
   await page.keyboard.press('Enter');
   await eventually(() => banners(page), [[FULL, 'Go to completed tasks']]);
-  assert.deepEqual(await toastText(page), ['Could not save “One too many”. Check your connection and try again.']);
+  assert.deepEqual(await toastText(page), ['Could not save “One too many”. It is back in the add-task field.']);
+  assert.equal(await field(page).inputValue(), 'One too many');
   assert.equal(await announced(page), FULL);
   assert.equal(await field(page).isEnabled(), true);
   assert.equal(await box(page, 'Buy milk').isEnabled(), true);

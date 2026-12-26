@@ -936,6 +936,8 @@
   }
   @media (max-width: 519px) {
     .pop { right: 16px; left: 16px; }
+    /* The eight colours share the width, so that they stay in one row down to 320px. */
+    .swatch { flex: 1 0 32px; max-width: var(--module); }
   }
 
   /* ---------- Menu: items on the module, the tick in the margin column ---------- */

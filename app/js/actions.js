@@ -9,25 +9,33 @@
  *
  *   store   the data store (store.js)
  *   app     the interface state and the render loop, from app.js:
- *             app.state             read-only: { view, today, pages, draft, editingId, narrow, listsOpen, ... }
+ *             app.state             read-only: { view, today, pages, draft, editingId, sort, search, searchFrom, naming, narrow, listsOpen, ... }
  *             app.set(patch)        change interface state (a render follows)
+ *             app.remember(patch)   keep some preferences for the next visit ('todolist:ui')
  *             app.edit(id)          the task whose editor is open, or null for none (a render follows)
- *             app.show(view, hash)  change the view and the address; true when the view did change
+ *             app.show(view, hash, scroll)   change the view and the address, optionally to a scroll position; true when the view did change
+ *             app.listIsGone(view)  whether a view is a list that the store knows it does not hold
+ *             app.scrollTop()       how far the main region is scrolled
  *             app.model()           the view model as it would be drawn now
  *             app.hold(task), app.release(id)   lingering
  *             app.draft()           what the add-task field would add now: { title, due, priority, list }
  *             app.orderAtTop()      the order that puts a new task above every row that reads as open
  *             app.flush()           draw now, so that focus can be given to what was just drawn
  *             app.focusMain()       focus the main region
- *   ui      the interface modules, filled in by app.js once they exist: { toast, nav, banners, composer, editor, tasklist }
+ *   ui      the interface modules, filled in by app.js once they exist: { toast, nav, header, banners, composer, editor, tasklist }
  *
  * The actions:
  *   navigate(view)      show a view
+ *   setSort(sort)       the order of the rows in All tasks or in the list that is open
+ *   setSearch(text), searchNow(), clearSearch()   the search field and its temporary view
  *   toggleDone(id)      complete or un-complete a task
  *   openTask(id), closeEditor()   the in-place editor
  *   saveTask(id, patch) save what the editor changed
  *   moveToNewList(id, name)   create a list and put a task in it
  *   deleteTask(id)      delete a task
+ *   deleteCompleted()   delete every completed task
+ *   newList(), renameList(id), nameList(text), cancelNaming()   the in-place name field of the navigation
+ *   setListColor(id, color), deleteList(id)   the rest of a list's options
  *   undo()              reverse the most recent command that can be undone
  *   setDraft(text), pickDraft(kind, value), removeChip(kind), addTask()   the add-task field
  *   focusAddTask()      put focus where a new task is typed
@@ -35,6 +43,7 @@
  *   removeSamples()     remove the starter tasks
  *   importLeftovers(), discardLeftovers()   tasks an earlier visit left in this browser
  *   saveFailed(error)   tell the person that a change could not be saved
+ *   savesConfirmed()    the store has no change left to save
  *   toggleLists(), closeLists()   the lists panel of small screens
  *   showMore()          show the next 200 rows
  *
@@ -55,7 +64,8 @@
  * because rendering otherwise waits for the next animation frame. When the control that held
  * focus goes away (a row that leaves, a banner's button, the toast), focus goes to the main
  * region through `focusMain()`, never to the add-task field: on a phone that would bring up
- * the keyboard, and Ctrl+Z in the field is the field's own undo.
+ * the keyboard, and Ctrl+Z in the field is the field's own undo. A row of the task list or of
+ * the navigation that leaves hands focus to its neighbour by itself (tasklist.js, nav.js).
  *
  * The editor: `app.state.editingId` says which task is open. Whatever closes the editor or
  * opens another task goes through `shutEditor()` below, which first lets the editor save what
@@ -68,6 +78,9 @@ import { LIMITS, LIST_COLORS } from './model.js';
 const UNDO_KEPT = 20;
 /** Titles quoted in toasts and announcements are cut to this many characters. */
 const QUOTE_MAX = 40;
+/** How long the search field waits after the last key before the results show. */
+const SEARCH_PAUSE_MS = 120;
+const ALL_TASKS = { type: 'all' };
 
 /**
  * A title or name as it is quoted in a toast or an announcement.
@@ -105,6 +118,13 @@ function nextListColor(lists) {
 export function createActions({ store, app, ui }) {
   /** Undos not used yet, oldest first: { undo, focus, toast }. */
   const undos = [];
+  /**
+   * Tasks just added whose first save is not confirmed yet: task id → the draft they were added
+   * from. If that save fails, the draft goes back into the add-task field (saveFailed).
+   */
+  const unconfirmed = new Map();
+  /** The pause that runs between the last key in the search field and the results. */
+  let searchTimer = 0;
 
   const taskById = (id) => store.getState().tasks.find((task) => task.id === id) ?? null;
 
@@ -116,9 +136,14 @@ export function createActions({ store, app, ui }) {
     if (!ui.composer.focus()) app.focusMain();
   }
 
-  /** Put focus on the main region: where it goes when the control that held it has gone and no neighbour stands in. */
+  /**
+   * Put focus on the main region: where it goes when the control that held it has gone and no
+   * neighbour stands in. While the lists panel of small screens is open the main region is out
+   * of reach behind it, so focus stays in the panel.
+   */
   function focusMain() {
-    app.focusMain();
+    if (!app.state.listsOpen) app.focusMain();
+    else if (!ui.nav.focusPanel()) ui.nav.focusListsButton();
   }
 
   function runUndo(entry) {
@@ -172,28 +197,128 @@ export function createActions({ store, app, ui }) {
     ui.nav.focusListsButton();
   }
 
+  /** Say which view is showing now and how many tasks it holds: `Today, 3 tasks`. */
+  function announceView() {
+    const { header, list } = app.model();
+    ui.toast.announce(list.loading ? header.title : `${header.title}, ${tasksCount(list.total)}`);
+  }
+
+  /**
+   * Stop the pause that is running and forget where the search would return to.
+   * @returns {{ view: object, scroll: number }|null} where it would have returned to
+   */
+  function dropSearch() {
+    clearTimeout(searchTimer);
+    searchTimer = 0;
+    const from = app.state.searchFrom;
+    if (from !== null) app.set({ searchFrom: null });
+    return from;
+  }
+
+  /** Show the results for what the search field holds now. */
+  function showResults() {
+    clearTimeout(searchTimer);
+    searchTimer = 0;
+    const query = app.state.search.trim();
+    const { view } = app.state;
+    if (query === '' || (view.type === 'search' && view.query === query)) return;
+    // An open row keeps its place while its editor is open, so the editor closes (and saves) before the rows are filtered.
+    shutEditor();
+    if (view.type !== 'search') app.set({ searchFrom: { view, scroll: app.scrollTop() } });
+    app.show({ type: 'search', query }, 'keep');
+    announceView();
+  }
+
+  /** Leave the results for the view the person was in, at the place they were in it. The field's text is the caller's business. */
+  function leaveResults() {
+    const from = dropSearch();
+    if (app.state.view.type !== 'search') return;
+    shutEditor();
+    // A list that was deleted in the meantime is nowhere to return to, and the address still names it.
+    if (from === null || app.listIsGone(from.view)) app.show(ALL_TASKS, 'replace');
+    else app.show(from.view, 'keep', from.scroll);
+    announceView();
+  }
+
+  /**
+   * Show a view. Called for every change of the hash, and by anything else that changes the
+   * view (which then also updates the hash, so that the back button returns).
+   * @param {import('./views.js').View} view
+   * @param {{ hash?: 'push'|'replace'|'keep' }} [options]  what to do with the address: add a step
+   *   to the history (the default), replace the current step, or leave it alone because it is
+   *   the hash that changed
+   */
+  function navigate(view, { hash = 'push' } = {}) {
+    // Going anywhere ends a search.
+    dropSearch();
+    if (app.state.search !== '') app.set({ search: '' });
+    const changed = app.show(view, hash);
+    if (changed) shutEditor();
+    if (app.state.listsOpen) {
+      // Choosing a list in the panel closes it under the link that was chosen.
+      const focusWasInPanel = ui.nav.panelHasFocus();
+      app.set({ listsOpen: false });
+      app.flush();
+      if (focusWasInPanel) ui.nav.focusListsButton();
+    }
+    if (changed) announceView();
+  }
+
+  /** Take the name field of the navigation away and return focus to the control it stood in for. */
+  function cancelNaming() {
+    const { naming } = app.state;
+    if (naming === null) return;
+    app.set({ naming: null });
+    app.flush();
+    const returned = naming.kind === 'new' ? ui.nav.focusNewList() : ui.nav.focusList(naming.id, 'options');
+    if (!returned) focusMain();
+  }
+
   return {
+    navigate,
+
     /**
-     * Show a view. Called for every change of the hash, and by anything else that changes the
-     * view (which then also updates the hash, so that the back button returns).
-     * @param {import('./views.js').View} view
-     * @param {{ hash?: 'push'|'replace'|'keep' }} [options]  what to do with the address: add a step
-     *   to the history (the default), replace the current step, or leave it alone because it is
-     *   the hash that changed
+     * Choose the order of the rows: for All tasks, or for the list that is open. Each keeps
+     * its own, also for the next visit.
+     * @param {'manual'|'due'|'priority'} sort
      */
-    navigate(view, { hash = 'push' } = {}) {
-      const changed = app.show(view, hash);
-      if (changed) shutEditor();
-      if (app.state.listsOpen) {
-        // Choosing a list in the panel closes it under the link that was chosen.
-        const focusWasInPanel = ui.nav.panelHasFocus();
-        app.set({ listsOpen: false });
-        app.flush();
-        if (focusWasInPanel) ui.nav.focusListsButton();
+    setSort(sort) {
+      const { view, sort: chosen } = app.state;
+      if (view.type !== 'all' && view.type !== 'list') return;
+      // An open row keeps its place while its editor is open, so the editor closes (and saves) before the rows are re-ordered.
+      shutEditor();
+      let next = { ...chosen, all: sort };
+      if (view.type === 'list') {
+        const lists = { ...chosen.lists };
+        // My order is where every list starts, so only the others are worth keeping.
+        if (sort === 'manual') delete lists[view.listId];
+        else lists[view.listId] = sort;
+        next = { ...chosen, lists };
       }
-      if (!changed) return;
-      const { header, list } = app.model();
-      ui.toast.announce(list.loading ? header.title : `${header.title}, ${tasksCount(list.total)}`);
+      app.set({ sort: next });
+      app.remember({ sort: next });
+    },
+
+    /**
+     * The text of the search field changed. The results follow once the person has stopped
+     * typing for a moment; an emptied field returns to the view they were in at once.
+     * @param {string} text
+     */
+    setSearch(text) {
+      clearTimeout(searchTimer);
+      searchTimer = 0;
+      app.set({ search: text });
+      if (text.trim() === '') leaveResults();
+      else searchTimer = setTimeout(showResults, SEARCH_PAUSE_MS);
+    },
+
+    /** Show the results without waiting for the pause: Enter in the search field. */
+    searchNow: showResults,
+
+    /** Empty the search field and return to the view the person was in. Focus stays where it is. */
+    clearSearch() {
+      if (app.state.search !== '') app.set({ search: '' });
+      leaveResults();
     },
 
     /**
@@ -278,6 +403,102 @@ export function createActions({ store, app, ui }) {
       undoable(`Deleted ${quoted(removed.title)}`, () => store.restoreTask(removed), () => ui.tasklist.focusTask(id));
     },
 
+    /**
+     * Delete every completed task at once. Undo puts back exactly those, as they were.
+     */
+    deleteCompleted() {
+      // What was typed and not saved yet belongs to the task that Undo brings back.
+      if (app.state.editingId !== null) ui.editor.commit();
+      const removed = store.clearCompleted() ?? [];
+      if (removed.length === 0) return;
+      for (const task of removed) app.release(task.id);
+      app.flush();
+      const count = removed.length === 1 ? '1 completed task' : `${removed.length.toLocaleString('en-US')} completed tasks`;
+      undoable(`Deleted ${count}`, () => store.restoreTasks(removed), () => ui.header.focusDeleteCompleted());
+    },
+
+    /** Turn `New list` into a name field. */
+    newList() {
+      if (locked()) return;
+      app.set({ naming: { kind: 'new' } });
+      app.flush();
+      ui.nav.focusNameField();
+    },
+
+    /**
+     * Turn a list's row in the navigation into a name field holding its name.
+     * @param {string} id
+     */
+    renameList(id) {
+      if (locked()) return;
+      app.set({ naming: { kind: 'rename', id } });
+      app.flush();
+      ui.nav.focusNameField();
+    },
+
+    /**
+     * Take what the name field holds. For a new list: create it, in the next colour not in
+     * use, and open it; a name that a list already has just opens that list. For a rename:
+     * save the name. An empty name changes nothing.
+     * @param {string} text
+     * @param {{ leaving?: boolean }} [options]  `leaving`: focus has left the field for somewhere
+     *   else, and stays where the person put it
+     */
+    nameList(text, { leaving = false } = {}) {
+      const { naming } = app.state;
+      if (naming === null) return;
+      const name = text.trim();
+      if (name === '' && !leaving) {
+        cancelNaming();
+      } else if (name === '') {
+        app.set({ naming: null });
+      } else if (naming.kind === 'rename') {
+        store.updateList(naming.id, { name });
+        app.set({ naming: null });
+        app.flush();
+        if (!leaving && !ui.nav.focusList(naming.id, 'options')) focusMain();
+      } else {
+        const id = store.addList({ name, color: nextListColor(store.getState().lists) });
+        // Refused (the limit, or a store that accepts no changes): saveFailed says why.
+        if (id === null) {
+          cancelNaming();
+          return;
+        }
+        // Opening a list from the panel closes the panel, and navigate() sees to focus then.
+        const fromPanel = app.state.listsOpen;
+        app.set({ naming: null });
+        navigate({ type: 'list', listId: id });
+        app.flush();
+        if (!leaving && !fromPanel && !ui.nav.focusList(id)) focusMain();
+      }
+    },
+
+    cancelNaming,
+
+    /**
+     * Give a list another colour.
+     * @param {string} id
+     * @param {string} color  a key of LIST_COLORS
+     */
+    setListColor(id, color) {
+      store.updateList(id, { color });
+    },
+
+    /**
+     * Delete a list at once. Its tasks are kept, without a list. If it was the view, All tasks
+     * takes its place. Undo gives the list back as it was, on the tasks that had it.
+     * @param {string} id
+     */
+    deleteList(id) {
+      const removed = store.removeList(id);
+      if (!removed) return;
+      const { view } = app.state;
+      if (view.type === 'list' && view.listId === id) navigate(ALL_TASKS, { hash: 'replace' });
+      // The navigation hands focus from the row that goes to a neighbour.
+      app.flush();
+      undoable(`Deleted list ${quoted(removed.list.name)}`, () => store.restoreList(removed), () => ui.nav.focusList(id, 'options'));
+    },
+
     /** Reverse the most recent command that can be undone and has not been undone yet. */
     undo() {
       const entry = undos.at(-1);
@@ -341,6 +562,7 @@ export function createActions({ store, app, ui }) {
       const id = store.addTask({ title, due, priority: priority ?? 0, listId, order: app.orderAtTop() });
       // Refused (the limit, or a store that accepts no changes): the draft stays, saveFailed says why.
       if (id === null) return;
+      unconfirmed.set(id, app.state.draft);
       app.set({ draft: { text: '', picked: {}, ignore: [] } });
       app.flush();
       focusAddTask();
@@ -386,7 +608,9 @@ export function createActions({ store, app, ui }) {
     },
 
     /**
-     * Tell the person that one change could not be saved.
+     * Tell the person that one change could not be saved. A task that was just added and never
+     * reached storage is about to go: what was typed for it goes back into the add-task field,
+     * unless the person has typed something else there since.
      * @param {import('./store.js').StoreError} error
      */
     saveFailed({ op, id, code }) {
@@ -399,7 +623,19 @@ export function createActions({ store, app, ui }) {
       // The store reports before it lets go of the change, so what could not be saved is still there to be named.
       const { tasks, lists } = store.getState();
       const name = tasks.find((task) => task.id === id)?.title ?? lists.find((list) => list.id === id)?.name;
+      const typed = op === 'addTask' ? unconfirmed.get(id) : undefined;
+      unconfirmed.delete(id);
+      if (typed !== undefined && name !== undefined && app.state.draft.text === '') {
+        app.set({ draft: typed });
+        ui.toast.show(`Could not save ${quoted(name)}. It is back in the add-task field.`);
+        return;
+      }
       ui.toast.show(`Could not save ${name === undefined ? 'your changes' : quoted(name)}. Check your connection and try again.`);
+    },
+
+    /** Every change has reached storage: nothing that was added can fail to save any more. */
+    savesConfirmed() {
+      unconfirmed.clear();
     },
 
     /** Open the lists panel of small screens and move focus into it, or close it. */

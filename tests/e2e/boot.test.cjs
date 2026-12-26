@@ -104,11 +104,12 @@ test('the status line says Saving… only while a save has taken longer than 400
 
 test('the status line words each way of saving: this browser only, and not saved at all', async () => {
   const unreachable = await openApp({ host: { db: false } });
-  assert.deepEqual(await status(unreachable.page), ['browser-only', 'Saved in this browser only']);
+  // The store is ready a frame before the page is drawn: wait for the line, do not read it at once.
+  await eventually(() => status(unreachable.page), ['browser-only', 'Saved in this browser only']);
   await unreachable.close();
 
   const viewOnly = await openApp({ host: { canWrite: false } });
-  assert.deepEqual(await status(viewOnly.page), ['browser-only', 'Saved in this browser only']);
+  await eventually(() => status(viewOnly.page), ['browser-only', 'Saved in this browser only']);
   await viewOnly.close();
 
   const blocked = await openApp({ waitReady: false });
@@ -193,7 +194,7 @@ test('a reload keeps the view and the scroll position of the list', async () => 
   await page.evaluate(() => {
     document.getElementById('main').scrollTop = 120;
   });
-  assert.deepEqual(await page.evaluate(() => window.__fake.hotSnapshot()), { view: 'all', scroll: 120, pages: 1, draft: { text: '', picked: {}, ignore: [] }, editor: null });
+  assert.deepEqual(await page.evaluate(() => window.__fake.hotSnapshot()), { view: 'all', search: '', scroll: 120, pages: 1, draft: { text: '', picked: {}, ignore: [] }, editor: null });
 
   await app.close();
 });

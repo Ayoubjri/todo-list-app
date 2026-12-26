@@ -50,7 +50,7 @@ import { createHeader } from './ui/header.js';
 import { createNav } from './ui/nav.js';
 import { createTaskList } from './ui/tasklist.js';
 import { createToast } from './ui/toast.js';
-import { countOpen, groupByDue, orderAtTop, progressToday, tasksForView } from './views.js';
+import { SORTS, countOpen, groupByDue, orderAtTop, progressToday, tasksForView } from './views.js';
 
 // ---------------------------------------------------------------- NOT_WIRED_YET
 
@@ -63,11 +63,6 @@ import { countOpen, groupByDue, orderAtTop, progressToday, tasksForView } from '
  * which nothing sets yet.
  */
 const NOT_WIRED_YET = [
-  '[data-form="search"]', // search
-  '[data-slot="new-list"]', // creating a list
-  '[data-action="list-options"]', // a list's options menu (the button is in tpl-nav-list)
-  '#sort', // the sort menu
-  '#delete-completed', // deleting completed tasks
   '#shortcuts-button', // the keyboard shortcuts dialog
 ];
 
@@ -82,6 +77,9 @@ function hideWhatIsNotWired() {
 // ---------------------------------------------------------------- constants
 
 const VIEW_TITLES = { all: 'All tasks', today: 'Today', upcoming: 'Upcoming', completed: 'Completed' };
+const SEARCH_TITLE = 'Search';
+/** The orders of All tasks and of a list, as the sort button and its menu word them. */
+const SORT_LABELS = { manual: 'My order', due: 'Due date', priority: 'Priority' };
 const ALL_TASKS = { type: 'all' };
 const EMPTY_STATES = {
   all: { title: 'No tasks yet.', text: 'Add your first one above.' },
@@ -102,6 +100,8 @@ const DRAFT_KINDS = ['due', 'priority', 'list'];
 const DUE_IN_VIEW = { today: 0, upcoming: 1 };
 /** The longest text the add-task field takes (its `maxlength`). */
 const DRAFT_MAX = 500;
+/** The longest text the search field takes (its `maxlength`). */
+const SEARCH_MAX = 200;
 const PROBLEM_WORDS = {
   slow: 'Still loading your tasks. What you see may be out of date.',
   unreachable: 'Your account storage could not be reached, so tasks are being saved in this browser only.',
@@ -127,7 +127,7 @@ function safeLocalStorage() {
 const storage = safeLocalStorage();
 
 /**
- * Conveniences remembered between visits under 'todolist:ui': `{ view }` so far.
+ * Conveniences remembered between visits under 'todolist:ui': `{ view, sort }`.
  * @returns {object} `{}` when nothing usable is stored
  */
 function readPreferences() {
@@ -151,8 +151,25 @@ function writePreferences(patch) {
 // ---------------------------------------------------------------- routing
 
 const LIST_NAME = /^list-([A-Za-z0-9_-]{1,64})$/;
-/** What a task's id may look like (model.js): a snapshot's is checked before it is believed. */
+/** What a task's or a list's id may look like (model.js): one read from outside is checked before it is believed. */
 const TASK_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * The orders a person chose on earlier visits, keeping only what can be one.
+ * @param {unknown} value  the `sort` preference
+ * @returns {{ all: 'manual'|'due'|'priority', lists: { [listId: string]: 'due'|'priority' } }}
+ */
+function sortFrom(value) {
+  const sort = { all: 'manual', lists: {} };
+  if (value === null || typeof value !== 'object') return sort;
+  if (SORTS.includes(value.all)) sort.all = value.all;
+  if (value.lists !== null && typeof value.lists === 'object') {
+    for (const [id, order] of Object.entries(value.lists)) {
+      if (TASK_ID.test(id) && SORTS.includes(order) && order !== 'manual') sort.lists[id] = order;
+    }
+  }
+  return sort;
+}
 
 /**
  * The view a hash name stands for.
@@ -198,6 +215,17 @@ const interfaceState = {
   today: todayKey(),
   /** How many pages of PAGE_SIZE rows the view shows. */
   pages: 1,
+  /**
+   * The order of the rows in All tasks and in each list that is not in My order. Kept between visits.
+   * @type {{ all: 'manual'|'due'|'priority', lists: { [listId: string]: 'due'|'priority' } }}
+   */
+  sort: sortFrom(readPreferences().sort),
+  /** What the search field holds. The view follows it after a short pause (actions.js). */
+  search: '',
+  /** While the view is a search: the view to return to and how far it was scrolled, `{ view, scroll }`. */
+  searchFrom: null,
+  /** The name field of the navigation: null, `{ kind: 'new' }` for a new list, or `{ kind: 'rename', id }`. */
+  naming: null,
   /** The task whose editor is open. Change it with edit(). */
   editingId: null,
   /**
@@ -235,15 +263,16 @@ function edit(id) {
  * @param {import('./views.js').View} view
  * @param {'push'|'replace'|'keep'} address  whether the hash gets a new step in the history,
  *   takes the place of the current one, or is left alone
+ * @param {number|null} [scroll]  how far down the view opens; default: at the top
  * @returns {boolean} false when that view was already showing
  */
-function show(view, address) {
+function show(view, address, scroll = null) {
   const current = interfaceState.view;
   const changed = view.type !== current.type || view.listId !== current.listId || view.query !== current.query;
   if (changed) {
     interfaceState.view = view;
     interfaceState.pages = 1;
-    scrollToRestore = null;
+    scrollToRestore = scroll;
     invalidate();
   }
   const name = nameOfView(view);
@@ -295,13 +324,17 @@ function release(id) {
   return true;
 }
 
+/** What a view places a task by, apart from `done`. A search places it by its words. */
+const PLACED_BY = ['due', 'priority', 'listId', 'title', 'notes'];
+
 /**
- * Where the open task stood when its editor opened: { id, due, priority, listId }. While the
+ * Where the open task stood when its editor opened: its id and its PLACED_BY fields. While the
  * editor is open the views place the task by these, so that giving it another due date,
  * priority or list does not move the row away from under the person who is editing it (in
- * Today, Upcoming and a list's view it would leave at once). The row goes to its real place
- * when the editor closes. Completing is not kept back: a completed row lingers and leaves
- * like any other, and its editor closes with it.
+ * Today, Upcoming and a list's view it would leave at once), and neither does typing a title
+ * that the search no longer matches. The row goes to its real place when the editor closes.
+ * Completing is not kept back: a completed row lingers and leaves like any other, and its
+ * editor closes with it.
  */
 let pin = null;
 
@@ -309,7 +342,9 @@ let pin = null;
 function pinOpenTask(tasks) {
   if (interfaceState.editingId === null || pin !== null) return;
   const task = tasks.find((item) => item.id === interfaceState.editingId);
-  if (task) pin = { id: task.id, due: task.due, priority: task.priority, listId: task.listId };
+  if (!task) return;
+  pin = { id: task.id };
+  for (const field of PLACED_BY) pin[field] = task[field];
 }
 
 /** Whether a task's `done` was just toggled and the row still waits where it was. */
@@ -320,7 +355,7 @@ function lingers(task) {
 
 /**
  * The tasks as the views should place them: a held task stands in with its old `done`, the
- * open task with the due date, priority and list it was opened with.
+ * open task with the due date, priority, list, title and notes it was opened with.
  * @returns {{ placed: readonly object[], real: Map<object, object> }} `real` leads from each stand-in to its task
  */
 function placedTasks(tasks) {
@@ -329,7 +364,7 @@ function placedTasks(tasks) {
   const placed = tasks.map((task) => {
     const entry = held.get(task.id);
     const waits = lingers(task);
-    const pinned = pin !== null && pin.id === task.id && (pin.due !== task.due || pin.priority !== task.priority || pin.listId !== task.listId);
+    const pinned = pin !== null && pin.id === task.id && PLACED_BY.some((field) => pin[field] !== task[field]);
     if (!waits && !pinned) return task;
     if (!pinned) {
       if (entry.task !== task) {
@@ -339,7 +374,7 @@ function placedTasks(tasks) {
       real.set(entry.placed, task);
       return entry.placed;
     }
-    const standIn = { ...task, due: pin.due, priority: pin.priority, listId: pin.listId };
+    const standIn = { ...task, ...pin };
     if (waits) {
       standIn.done = entry.before.done;
       standIn.doneAt = entry.before.doneAt;
@@ -427,6 +462,16 @@ function statusOf(data, savingSlowly) {
   return data.mode === 'memory' ? { kind: 'memory', text: 'Not saved' } : { kind: null, text: '' };
 }
 
+/** The name field of the navigation as it is drawn: which row it stands in, and the colour tab it shows. */
+function namingModel(lists) {
+  const { naming } = interfaceState;
+  if (naming === null) return null;
+  if (naming.kind === 'new') return { key: 'new', name: '', color: 'none' };
+  // A list that was deleted elsewhere in the meantime has no row for the field to stand in.
+  const list = lists.find((item) => item.id === naming.id);
+  return list ? { key: list.id, name: list.name, color: list.color } : null;
+}
+
 function navModel(data, ready) {
   const { view, today, narrow, listsOpen, savingSlowly } = interfaceState;
   const counts = countOpen(data.tasks, today);
@@ -446,22 +491,46 @@ function navModel(data, ready) {
       current: view.type === 'list' && view.listId === list.id,
     })),
     status: statusOf(data, savingSlowly),
+    search: interfaceState.search,
+    naming: namingModel(data.lists),
+    locked: data.problem === 'lost',
     narrow,
     listsOpen,
   };
 }
 
+/** The order the rows of a view are in: the person's choice in All tasks and in a list, the view's own elsewhere. */
+function sortOf(view) {
+  const { sort } = interfaceState;
+  if (view.type === 'all') return sort.all;
+  return view.type === 'list' ? (sort.lists[view.listId] ?? 'manual') : 'manual';
+}
+
 function headerModel(data, ready, list) {
   const { view, today } = interfaceState;
-  const title = view.type === 'list' ? (list?.name ?? '') : VIEW_TITLES[view.type];
+  if (view.type === 'search') return { title: SEARCH_TITLE, date: null, progress: null, completed: null, sort: null, deleteCompleted: null };
   if (view.type === 'completed') {
     const count = data.tasks.filter((task) => task.done).length;
-    return { title, date: null, progress: null, completed: ready ? `${count} completed` : '' };
+    return {
+      title: VIEW_TITLES.completed,
+      date: null,
+      progress: null,
+      completed: ready ? `${count} completed` : '',
+      sort: null,
+      // With nothing to delete, or a store that accepts no changes, the button stays but cannot be pressed.
+      deleteCompleted: { disabled: count === 0 || data.problem === 'lost' },
+    };
   }
+  const title = view.type === 'list' ? (list?.name ?? '') : VIEW_TITLES[view.type];
   const { done, total } = progressToday(data.tasks, today);
   let text = '';
   if (ready) text = total === 0 ? 'Nothing due today' : `${done} of ${total} done today`;
-  return { title, date: { key: today, text: formatLong(today) }, progress: { done, total, text }, completed: null };
+  let sort = null;
+  if (view.type === 'all' || view.type === 'list') {
+    const chosen = sortOf(view);
+    sort = { label: SORT_LABELS[chosen], choices: SORTS.map((value) => ({ value, label: SORT_LABELS[value], checked: value === chosen })) };
+  }
+  return { title, date: { key: today, text: formatLong(today) }, progress: { done, total, text }, completed: null, sort, deleteCompleted: null };
 }
 
 /** The banners that apply, in the order they stack. While the store accepts no changes, the buttons that would make one are disabled. */
@@ -558,6 +627,11 @@ function sectionsOf(view, tasks, today) {
   return [{ key: 'tasks', name: null, date: '', tasks }];
 }
 
+/** What a view says when it holds no task. */
+function emptyStateOf(view) {
+  return view.type === 'search' ? { title: `No tasks match “${view.query}”.`, text: null } : EMPTY_STATES[view.type];
+}
+
 /** One row as the task list draws it. */
 function rowOf(task, lingering, { view, today, listsById }) {
   const list = listsById.get(task.listId);
@@ -622,7 +696,7 @@ let listMade = null;
 function listModel(data, loading) {
   const { view, today, pages } = interfaceState;
   const locked = data.problem === 'lost';
-  const inputs = [data.tasks, data.lists, loading, locked, view, today, pages, heldVersion, interfaceState.editingId, pin];
+  const inputs = [data.tasks, data.lists, loading, locked, view, sortOf(view), today, pages, heldVersion, interfaceState.editingId, pin];
   if (listMade === null || inputs.some((input, index) => input !== listInputs[index])) {
     listInputs = inputs;
     listMade = makeListModel(data, loading, locked);
@@ -636,8 +710,7 @@ function makeListModel(data, loading, locked) {
   if (loading) return { key, loading, locked, sections: [], empty: null, more: false, total: 0, shown: 0, openId: null };
 
   const { placed, real } = placedTasks(data.tasks);
-  // My order everywhere, until the sort menu exists.
-  const tasks = tasksForView(placed, view, { today, sort: 'manual', lists: data.lists });
+  const tasks = tasksForView(placed, view, { today, sort: sortOf(view), lists: data.lists });
   const makeRow = rowMaker(data, view, today);
   const toRow = (task) => (real.has(task) ? makeRow(real.get(task), lingers(real.get(task))) : makeRow(task, false));
 
@@ -658,7 +731,7 @@ function makeListModel(data, loading, locked) {
     loading,
     locked,
     sections,
-    empty: tasks.length === 0 ? EMPTY_STATES[view.type] : null,
+    empty: tasks.length === 0 ? emptyStateOf(view) : null,
     more: tasks.length > limit,
     /** How many tasks the view holds, and how many of them are drawn. */
     total: tasks.length,
@@ -673,7 +746,7 @@ function makeListModel(data, loading, locked) {
 const modules = {};
 let frame = 0;
 let drawnList = null;
-/** A scroll position from before a reload, waiting for the rows it belongs to. */
+/** A scroll position to return to (from before a reload, or from before a search), waiting for the rows it belongs to. */
 let scrollToRestore = null;
 /** An editor that was open before a reload takes focus again once its row is drawn. */
 let editorToFocus = false;
@@ -712,7 +785,8 @@ function render() {
     model = buildModel(store.getState());
   }
 
-  // While the lists panel is open on a small screen, everything outside the navigation is out of reach.
+  // While the lists panel is open on a small screen, everything outside the navigation is out of
+  // reach, except the layer where a list's options menu floats.
   for (const element of outsideNavigation) {
     if (element.inert !== model.nav.listsOpen) element.inert = model.nav.listsOpen;
   }
@@ -789,8 +863,11 @@ function watchProblem(data) {
   if (data.problem === problemSaid) return;
   problemSaid = data.problem;
   if (data.problem !== null) modules.toast.announce(PROBLEM_WORDS[data.problem]);
-  // Nothing can be undone any more, so a toast that is showing stops offering it.
-  if (data.problem === 'lost') modules.toast.withdrawUndo();
+  if (data.problem === 'lost') {
+    // Nothing can be undone any more, so a toast that is showing stops offering it; and a name that could not be saved is not asked for.
+    modules.toast.withdrawUndo();
+    actions.cancelNaming();
+  }
 }
 
 // ---------------------------------------------------------------- reload
@@ -801,8 +878,11 @@ function watchProblem(data) {
  * reload should keep to both functions.
  */
 function interfaceSnapshot() {
+  const { view, search, searchFrom } = interfaceState;
   return {
-    view: nameOfView(interfaceState.view),
+    // A search is not a view to start in: the view it returns to is, and the text brings the results back.
+    view: nameOfView(view.type === 'search' && searchFrom !== null ? searchFrom.view : view),
+    search,
     scroll: main.scrollTop,
     pages: interfaceState.pages,
     draft: { text: interfaceState.draft.text, picked: { ...interfaceState.draft.picked }, ignore: [...interfaceState.draft.ignore] },
@@ -831,6 +911,13 @@ function restoreInterface(snapshot) {
   const fromAddress = hash === '' ? viewFromName(readPreferences().view) : viewFromName(hash);
   const view = viewFromName(snapshot.view) ?? fromAddress ?? ALL_TASKS;
   interfaceState.view = view;
+  const search = typeof snapshot.search === 'string' ? snapshot.search.slice(0, SEARCH_MAX) : '';
+  if (search.trim() !== '') {
+    // The results show at once; clearing the search returns to the view above, at its top.
+    interfaceState.search = search;
+    interfaceState.searchFrom = { view, scroll: 0 };
+    interfaceState.view = { type: 'search', query: search.trim() };
+  }
   if (Number.isInteger(snapshot.pages) && snapshot.pages > 1) interfaceState.pages = snapshot.pages;
   if (Number.isFinite(snapshot.scroll) && snapshot.scroll > 0) scrollToRestore = snapshot.scroll;
   const draft = snapshot.draft;
@@ -859,15 +946,18 @@ function restoreInterface(snapshot) {
 
 // ---------------------------------------------------------------- boot
 
-const outsideNavigation = [document.getElementById('skip'), main, slot(document, 'toasts'), slot(document, 'layer')];
+const outsideNavigation = [document.getElementById('skip'), main, slot(document, 'toasts')];
 
 const app = {
   get state() {
     return interfaceState;
   },
   set,
+  remember: writePreferences,
   edit,
   show,
+  listIsGone: (view) => listIsGone(view, store.getState()),
+  scrollTop: () => main.scrollTop,
   model: () => buildModel(store.getState()),
   hold,
   release,
@@ -880,7 +970,7 @@ const actions = createActions({ store, app, ui: modules });
 
 modules.toast = createToast(slot(document, 'toasts'), slot(document, 'announcer'), () => actions.focusMain());
 modules.nav = createNav(document.getElementById('nav'), actions);
-modules.header = createHeader(main);
+modules.header = createHeader(main, actions);
 modules.banners = createBanners(slot(main, 'banners'), actions);
 modules.composer = createComposer(document.getElementById('composer'), actions);
 modules.editor = createEditor(actions);
@@ -894,19 +984,31 @@ function onStoreChange(data) {
 
   watchSaving(data);
   watchProblem(data);
+  if (!data.saving) actions.savesConfirmed();
   if (listIsGone(interfaceState.view, data)) actions.navigate(ALL_TASKS, { hash: 'replace' });
   invalidate();
 }
 
 function onHashChange() {
   const view = viewFromName(hashName()) ?? ALL_TASKS;
+  const { searchFrom } = interfaceState;
+  // The address does not know about a search: when it comes to name the view the search will
+  // return to (put right at start, or after that view's link was followed), the results stay.
+  if (searchFrom !== null && nameOfView(searchFrom.view) === nameOfView(view)) return;
   if (listIsGone(view, store.getState())) actions.navigate(ALL_TASKS, { hash: 'replace' });
   else actions.navigate(view, { hash: 'keep' });
 }
 
 function onKeydown(event) {
+  if (event.defaultPrevented) return;
+  // Escape that nothing nearer took (a menu, the editor, the lists panel) ends a search.
+  if (event.key === 'Escape' && !event.isComposing && interfaceState.search !== '') {
+    event.preventDefault();
+    actions.clearSearch();
+    return;
+  }
   const undo = event.key?.toLowerCase() === 'z' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
-  if (!undo || event.defaultPrevented || isTextField(event.target)) return;
+  if (!undo || isTextField(event.target)) return;
   event.preventDefault();
   actions.undo();
 }

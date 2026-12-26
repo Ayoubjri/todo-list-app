@@ -45,9 +45,10 @@
  *   { type: 'field', label, onSubmit(text), color?, fieldLabel? }   a command that swaps the menu for a one-line
  *       field (`tpl-list-name`). Enter with text closes the menu ('select') and calls onSubmit with the
  *       trimmed text; Escape, or Enter with nothing typed, goes back to the menu.
- *   Focus starts on the checked item, else the first. Up, Down, Home and End move between items and
- *   wrap; Left and Right move along the colour row; a letter jumps to the next item starting with
- *   it; Enter and Space choose. A disabled item is skipped. `danger` only sets `data-danger`.
+ *   Focus starts on the checked item, else the first; in a menu with a colour row (a list's options),
+ *   where the colours sit among commands, on the first command. Up, Down, Home and End move between
+ *   items and wrap; Left and Right move along the colour row; a letter jumps to the next item starting
+ *   with it; Enter and Space choose. A disabled item is skipped. `danger` only sets `data-danger`.
  *
  * Date popover
  *   `value` and `today` are day keys ('YYYY-MM-DD'; value may be null). `onPick(key)` gets the chosen
@@ -467,13 +468,15 @@ export function openMenu(anchor, items, { label, onClose } = {}) {
     return true;
   };
 
-  handle = open(anchor, menu, {
-    role: 'menu',
-    label,
-    onClose,
-    onKeydown,
-    focus: () => choices().find((element) => element.getAttribute('aria-checked') === 'true') ?? stops()[0],
-  });
+  // A menu of choices opens on the one in force. One that mixes commands with the colour row is
+  // a menu of commands first: it opens on the first of them, not in the middle of the colours.
+  const mixed = items.some((item) => item.type === 'colors');
+  const first = () =>
+    mixed
+      ? choices().find((element) => element.getAttribute('role') === 'menuitem')
+      : choices().find((element) => element.getAttribute('aria-checked') === 'true');
+
+  handle = open(anchor, menu, { role: 'menu', label, onClose, onKeydown, focus: () => first() ?? stops()[0] });
   return handle;
 }
 
